@@ -228,7 +228,7 @@ def main() -> None:
                              "typed": ok and got in ACCEPT_KIND.get(kind, ACCEPT[fam]), "at": [s.start_frame - hold for s in found],
                              "span": [round(tr["start"] - HOLD, 2), round(tr["end"] - HOLD, 2)] if tr.get("end") else None,
                              "direction": tr.get("direction")})
-    (out / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+    (out / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     by = defaultdict(list)
     for r in rows:
         by[r["family"]].append(r)

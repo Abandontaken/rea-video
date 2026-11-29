@@ -46,7 +46,8 @@ def write_pdf(out: Path, browser: str | None = None, timeout: int = 120) -> Path
     pdf = out / "report.pdf"
     try:
         r = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
-                            f"--print-to-pdf={pdf}", tmp.as_uri()], capture_output=True, text=True, timeout=timeout)
+                            f"--print-to-pdf={pdf}", tmp.as_uri()], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
     finally:
         tmp.unlink(missing_ok=True)
     if r.returncode != 0 or not pdf.is_file():
