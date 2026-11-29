@@ -9,7 +9,7 @@ REA_VLM_VIDEO_PART = image_url | video_url  (how a clip is attached; unset: imag
                      itself when the endpoint refuses the first form, as DashScope does)
 REA_VLM_REASONING_EFFORT = low | medium | high  (passed through when set; thinking models answer these prompts
                      several times faster and cheaper on low)
-REA_VLM_MAX_TOKENS = how far max_tokens may be raised when an answer is cut off (default 32000; Gemini too):
+REA_VLM_MAX_TOKENS = how far max_tokens may be raised when an answer is cut off (default 16000; Gemini too):
                      thinking models spend part of the budget reasoning, so a reply can stop mid-JSON; it is asked
                      again with double the budget, up to this ceiling
 With REA_VLM_MEDIA=frames the whole-video pass sends one frame sheet per shot instead of a clip; with "both" it falls
@@ -45,7 +45,7 @@ class VLMConfig:
     media: str = "both"
     video_part: str = ""  # "" = find out: image_url first, video_url if that is refused
     reasoning_effort: str = ""
-    max_tokens_ceiling: int = 32000  # REA_VLM_MAX_TOKENS: how far a cut-off answer's budget may be raised
+    max_tokens_ceiling: int = 16000  # REA_VLM_MAX_TOKENS: how far a cut-off answer's budget may be raised
 
     @classmethod
     def from_env(cls) -> "VLMConfig | None":
@@ -93,7 +93,7 @@ def _video_part_from_env() -> str:
 def max_tokens_ceiling() -> int:
     """REA_VLM_MAX_TOKENS: how far an answer cut off at max_tokens may have its budget raised (both readers)."""
     var = "REA_VLM_MAX_TOKENS"
-    raw = os.getenv(var, "32000")
+    raw = os.getenv(var, "16000")
     try:
         value = int(raw)
     except (TypeError, ValueError):
