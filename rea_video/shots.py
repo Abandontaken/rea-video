@@ -14,6 +14,8 @@ from .media import VideoInfo, frame_times, iter_frames
 from .transitions import block_diff as _block_diff, crop_box, find_gradual, motion_explains as _motion_explains, resolve, same_structure
 
 THUMB_W = 96
+# a frame this flat is a card / a solid background, not a picture: its changed-pixel count is taken on colour
+FLAT_STD = 8.0
 # jump cuts (same camera, subject jumps): share of the frame that changes, how far above the frames on both
 # sides, frames on each side that must stay quiet, and how little the picture may drift back (see _returns)
 JUMP_MIN_CHANGED, JUMP_RATIO, JUMP_QUIET, JUMP_MIN_RETURN = 0.17, 2.5, 2, 0.7
@@ -110,7 +112,7 @@ def _hist(bgr: np.ndarray) -> np.ndarray:
 
 def build_track(path: str, info: VideoInfo) -> FrameTrack:
     hist_d, pix_d, chg, luma, thumbs, hists = [], [], [], [], [], []
-    prev_h = prev_g = None
+    prev_h = prev_g = prev_c = None
     for bgr in iter_frames(path, info, THUMB_W):
         g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
         h = _hist(bgr)
@@ -123,11 +125,19 @@ def build_track(path: str, info: VideoInfo) -> FrameTrack:
             hist_d.append(float(cv2.compareHist(prev_h, h, cv2.HISTCMP_BHATTACHARYYA)))
             pix_d.append(float(d.mean() / 255.0))
             thr = max(6.0, 0.35 * float(min(g.std(), prev_g.std())))
-            chg.append(float((d > thr).mean()))
+            # changed pixels are counted on brightness, except when one side is a flat card: two cards of the same
+            # luminance but a different hue (a red and a dark-green one, say) differ by one grey level, so no luma
+            # threshold sees the cut, while a colourful texture that drifts or gets a box stuck over it would split
+            # into shots if colour counting were used everywhere
+            if g.std() < FLAT_STD or prev_g.std() < FLAT_STD:
+                dc = np.abs(bgr.astype(np.float32) - prev_c).max(axis=2)
+                chg.append(float((dc > thr).mean()))
+            else:
+                chg.append(float((d > thr).mean()))
         luma.append(float(g.mean()))
         thumbs.append(g.astype(np.uint8))  # lossless (gray of uint8 frames); 4x less memory on long videos
         hists.append(h)
-        prev_h, prev_g = h, g
+        prev_h, prev_g, prev_c = h, g, bgr.astype(np.float32)
     fps = info.fps if info.fps > 0 else 30.0
     return FrameTrack(fps=fps, hist_dist=np.array(hist_d), pix_diff=np.array(pix_d), changed=np.array(chg), luma=np.array(luma),
                       thumbs=thumbs, hists=hists, times=frame_times(path, len(luma), fps),
