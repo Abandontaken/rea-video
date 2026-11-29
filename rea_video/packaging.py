@@ -659,7 +659,9 @@ def classify_cues(cues: list[dict], duration: float) -> None:
         # a label, so the whole subtitle track came out empty. Above the band, and on anything drawn with an
         # outline or a box, the 7% ceiling stays.
         band_cy = float(np.median([c["bbox"][1] + c["bbox"][3] / 2 for c in lane]))
-        in_band = band_cy > 0.78 and not any((c.get("style") or {}).get("stroke") or (c.get("style") or {}).get("box")
+        # a caption is a line read across: a narrow vertical strip at the edge (a "results may vary" disclaimer) is not
+        wide = float(np.median([c["bbox"][2] for c in lane])) > float(np.median([c["bbox"][3] for c in lane]))
+        in_band = band_cy > 0.78 and wide and not any((c.get("style") or {}).get("stroke") or (c.get("style") or {}).get("box")
                                             for c in lane)
         h_max = 0.10 if in_band else 0.07
         tilted = float(np.median([abs(c["angle"]) for c in lane])) >= 4
@@ -1447,6 +1449,8 @@ def analyze(path: str | Path, info: VideoInfo, cuts: list[float], out_dir: Path 
         next_first = min([o["_first"] for o in same if o["_first"] > c["_first"]], default=None)
         refine_cue(c, step, dstep, prev_last, next_first)
     for c in cues:
+        if info.duration > 0:  # the last sighting's frame interval can run past the file: a cue ends with the video
+            c["t1"] = max(c["t0"], min(c["t1"], info.duration))
         c.pop("_dense", None)
         c.pop("_last", None)
         c.pop("_first", None)
