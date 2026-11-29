@@ -975,11 +975,16 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     overlay_kinds = sorted({l["kind"] for r in shot_records for l in r["layers"]})
     conf = sum(r["base"]["confidence"] * r["duration"] for r in shot_records) / total
     parts = [f"{LABEL_ZH[k]} {v / total:.0%}" for k, v in mix_sorted]
-    doubtful = sum(r["duration"] for r in shot_records if r["base"].get("uncertain"))
+    def _eye_agrees(r: dict) -> bool:  # an image reader looked at this shot and backs its label
+        op = visual_opinion(r) if (r.get("vlm") or r.get("review")) else None
+        return bool(op) and (op.get("label_probs") or {}).get(r["base"]["label"], 0.0) >= 0.6
+
+    eyed = sum(r["duration"] for r in shot_records if r["base"].get("uncertain") and _eye_agrees(r))
+    doubtful = sum(r["duration"] for r in shot_records if r["base"].get("uncertain") and not _eye_agrees(r))
     if doubtful / total > 0.5:  # most of the split is unproven: lead with that instead of a share nobody can stand behind
         sure: dict[str, float] = {}
         for r in shot_records:
-            if not r["base"].get("uncertain"):
+            if not r["base"].get("uncertain") or _eye_agrees(r):
                 sure[r["base"]["label"]] = sure.get(r["base"]["label"], 0.0) + r["duration"]
         parts = [T("实拍还是 AI 待确认 {r:.0%}", "live action or AI, to confirm {r:.0%}", r=doubtful / total)] \
             + [f"{LABEL_ZH[k]} {v / total:.0%}" for k, v in sorted(sure.items(), key=lambda kv: -kv[1])]
@@ -997,6 +1002,9 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
                      r=vctx["film_hint_share"])
     if 0.3 < doubtful / total <= 0.5 and not (unsure / total > 0.3 and not any(visual_opinion(r) for r in shot_records)):
         verdict += T("（其中 {r:.0%} 时长实拍还是 AI 证据不足，待确认）", " ({r:.0%} of the duration lacks evidence for live action vs AI, to confirm)", r=doubtful / total)
+    if eyed / total > 0.3:
+        verdict += T("（其中 {r:.0%} 时长靠看图判断，没有 AIGC 标识或帧率证据佐证）",
+                     " ({r:.0%} of the duration rests on the visual check, with no AIGC label or frame-rate evidence behind it)", r=eyed / total)
     if overlay_kinds:
         verdict += semi() + T("叠加层：{k}（代码/剪辑软件合成）", "overlays: {k} (composited in code / an editor)", k=join(OVERLAY_KIND_ZH.get(k, k) for k in overlay_kinds))
     real_shots = [r for r in shot_records if r.get("material", {}).get("has_real_material")]

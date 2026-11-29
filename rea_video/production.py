@@ -343,6 +343,14 @@ def _light_words(r: dict, light: dict) -> str:
 
 
 # ---------------------------------------------------------------- whole plan
+
+def _talk_in(b: dict, units: list[dict]) -> bool:
+    """Does any recognised spoken line fall inside a stretch that will be generated?"""
+    lines = (b.get("speech") or {}).get("lines") or []
+    spans = [(float(a), float(z)) for u in units for a, z in u.get("ranges") or []]
+    return any(min(z, float(ln.get("end", 0))) - max(a, float(ln.get("start", 0))) > 0.3
+               for ln in lines for a, z in spans)
+
 def production_plan(b: dict, out: Path, engine: str = "minimax-h3") -> dict:
     """The remake part: generation units (for the model and intent in remake/intent.yaml), motion drive, shooting
     scenes, code builds, local rebuilds, film clips. `engine` is used when the intent names no model."""
@@ -420,6 +428,10 @@ def production_plan(b: dict, out: Path, engine: str = "minimax-h3") -> dict:
                            if vsrc == "ai_video_native" else
                            T("口播建议单独 TTS 再混进去，方便改文案和卡时间", "voice-over is better done as separate TTS and mixed in, so copy and timing stay editable")
                            if vsrc == "tts" else
+                           T("生成段里有台词：可以按模型格式写进提示词，让模型随画面出声和口型；也可以真人单独录好，生成后再对口型。实拍段的口播照原样真人录",
+                             "the generated stretches have spoken lines: write them into the prompt in the model's format so the model speaks them with "
+                             "the picture, or record them separately and lip-sync afterwards; voice in the live-action stretches is recorded as before")
+                           if _talk_in(b, units) else
                            T("口播是真人录的：单独录好再混进去，不让视频模型生成，方便改文案和卡时间",
                              "the voice was recorded by a person: record it separately and mix it in rather than having the video model speak, so copy and timing stay editable"))
                  if voice else "")
@@ -594,11 +606,6 @@ def layer_scenes_md(scenes: list[dict]) -> list[str]:
         box = " ".join(f"{v:.2f}" for v in m.get("box") or []) or "—"
         L.append(f"| {sc['id']} | #{sc['shot']} | {sc['start']:.1f}–{sc['end']:.1f}s | {m.get('ground') or '—'} | {gw} | {cols} | "
                  f"{m.get('pieces') or '—'} | {box} | {scene_motion_words(sc)} |")
-    L += ["", T("做完用 `rea-video compare 原片 成片 --scenes frames/scenes.json -o 对比目录` 打分（两边各按自己的底色取前景，换了底色也能比），"
-                "按 `compare_worst.jpg` 先改分数最低的场景。",
-                "When built, score it with `rea-video compare original remake --scenes frames/scenes.json -o dir` (each side's drawn layer "
-                "is taken against its own ground, so a new ground colour still compares) and fix the lowest-scoring scenes first, from "
-                "`compare_worst.jpg`.")]
     return L
 
 
@@ -653,12 +660,7 @@ def report_md(plan: dict) -> list[str]:
                 "文字、界面 100% 可控，改文案只改数据。",
                 "Have a strong coding model (such as Claude Opus 5.5 or later, or the Gemini 4 series) rebuild it in code as one project, optionally on an HTML video framework such as HyperFrames or Remotion: cuts, transitions and each shot's key "
                 "frames from \"Rhythm and key frames\", layout, colours and elements from the scenes below. Text and UI are 100% controllable, "
-                "changing copy is a data change."), "",
-              T("`rea-video code-remake <拆解目录>` 只出一版快速草稿：按每个场景的采样点 / 抠图、运动和背景光渲染出 `code/remake.mp4` 并打分。"
-                "粒子、点云、数据可视化这类暗底图形能接近原片；插画角色的动作和形变转场出不来。",
-                "`rea-video code-remake <breakdown folder>` only makes a quick draft: it renders `code/remake.mp4` from each scene's sampled "
-                "points / cut-out, motion and background glow and scores it. Particles, point clouds and data visualisations on a dark ground "
-                "come close; an illustrated character's acting and morph transitions do not."), ""]
+                "changing copy is a data change."), ""]
         for c in plan["code"]:
             L.append(T("- {id}：镜头 {sh}（{a:.1f}–{z:.1f}s）", "- {id}: shots {sh} ({a:.1f}–{z:.1f}s)",
                        id=c["id"], sh=shot_ids(c["shots"]), a=c["start"], z=c["end"])

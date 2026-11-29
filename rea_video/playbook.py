@@ -261,9 +261,9 @@ def _generate(b: dict) -> list[str]:
         n = sum(len(u.get("shots") or []) for u in units)
         secs = sum(float(u.get("duration") or 0) for u in units)
         return [T("**AI 镜头**：{n} 个镜头（共 {s:.0f} 秒）要用视频模型生成。先选模型：告诉 agent 你用哪个，"
-                  "它按这个模型的能力排好分段、输入和提示词（`rea-video plan <拆解目录> --model <模型>`）",
+                  "它按这个模型的能力排好分段、输入和提示词",
                   "**AI shots**: {n} shots ({s:.0f} s) to make with a video model. Pick the model first: tell the agent which one and it "
-                  "plans the stretches, inputs and prompts for it (`rea-video plan <folder> --model <model>`)", n=n, s=secs)]
+                  "plans the stretches, inputs and prompts for it", n=n, s=secs)]
     L = []
     if any(u.get("prompt_missing") for u in units):
         L.append(T("**补提示词**：这次没开看图，生成单元里的镜头描述是空的；先让 agent 看图补写",
@@ -306,8 +306,8 @@ def _generate(b: dict) -> list[str]:
                  + (T("，有 {n} 处要改", ", {n} to fix", n=len(errs)) if errs else ""))
         return L
     if all(u.get("draft_format") for u in units):
-        L.append(T("**按模型改提示词**：每段的草稿已按 {m} 的分镜、素材标签和声音字段排好；生成前对照它的提示词指南细化（或运行 `rea-video plan <拆解目录> --rewrite-prompts` 自动重写进 `remake/prompts.json`）",
-                   "**Adapt the prompts to your model**: each unit's draft is already laid out in {m}'s shot, tag and audio format; refine it against the model's prompt guide before generating (or run `rea-video plan <folder> --rewrite-prompts`)", m=m))
+        L.append(T("**按模型改提示词**：每段的草稿已按 {m} 的分镜、素材标签和声音字段排好；生成前对照它的提示词指南细化，也可以让 agent 按指南自动重写",
+                   "**Adapt the prompts to your model**: each unit's draft is already laid out in {m}'s shot, tag and audio format; refine it against the model's prompt guide before generating, or have the agent rewrite it against the guide", m=m))
         return L
     L.append(T("**按模型改提示词**：报告里的提示词是通用写法，不同模型的写法不一样（分镜头怎么写、参考图怎么指代、台词怎么写都不同）。"
                "生成前按你实际用的模型的官方提示词指南改一遍，或者让 agent 用这个模型的提示词 skill 优化",
@@ -324,9 +324,8 @@ def _drive(b: dict) -> str | None:
         return None
     if not model_chosen(b):
         n = sum(len(u["shots"]) for u in drive)
-        return T("**动作镜头**：{n} 个舞蹈 / 动作镜头要拿原片当动作驱动来生成，先选模型再出路线（`rea-video plan <拆解目录> --model <模型>`）",
-                 "**Motion shots**: {n} dance / action shots to generate driven by the source motion; pick the model first "
-                 "(`rea-video plan <folder> --model <model>`)", n=n)
+        return T("**动作镜头**：{n} 个舞蹈 / 动作镜头要拿原片当动作驱动来生成，先选模型再出路线",
+                 "**Motion shots**: {n} dance / action shots to generate driven by the source motion; pick the model first", n=n)
     n = sum(len(u["shots"]) for u in drive)
     s = sum(u["duration"] for u in drive)
     k = sum(u["segments_est"] for u in drive)
@@ -334,7 +333,7 @@ def _drive(b: dict) -> str | None:
     tool = T("Kling 动作控制或 Seedance 2.5", "Kling Motion Control or Seedance 2.5") if kling else T("Seedance 2.5 全能参考", "Seedance 2.5 omni-reference")
     first = drive[0]
     how = (T("直接拿原片当参考视频（{t}）", "the source clip as the reference video ({t})", t=tool) if first["pick"]["key"] == "ref"
-           else T("深度视频驱动（`rea-video drive --depth`）", "a depth-video drive (`rea-video drive --depth`)"))
+           else T("深度视频驱动", "a depth-video drive"))
     return T("**动作驱动**：{n} 镜（{s:.0f} 秒）的动作用原片当驱动，不用首尾帧生成。让 agent 擦掉字幕、在停顿处切成约 {k} 段；"
              "一张角色设定图贯穿每段；这条先用{h}。{w}。新场景和原片差很多时改深度视频，连空间、机位都要换时做白模；每段的路线和提示词见下方「动作驱动」",
              "**Motion drive**: the moves of {n} shot{p} ({s:.0f} s) are driven from the source, not generated from frames. The agent "
