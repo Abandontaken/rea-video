@@ -571,8 +571,13 @@ def resolve(T: list[np.ndarray], fps: float, boundaries: dict[int, tuple[str, fl
             burst = cuts and _burst_link(T, fps, c[0]["b"], p["b"], it["b"])
             touching = (it["s"] <= p["e"] + 1 and (p["e"] - p["s"] > 1 or it["e"] - it["s"] > 1)
                         and it["b"] - p["b"] <= TOUCH_GAP_S * fps)
+            gap = range(p["e"], it["s"] + 1)
+            # a flat bridge is a fade only when there is a picture on at least one side to dim: joining two cuts
+            # across flat frames of their own colour (plain cards, colour blocks) would swallow every shot in a
+            # flat-coloured stretch into one fake fade
             flat = (not touching and 0 < it["s"] - p["e"] <= 2.5 * fps
-                    and all(float(T[k].std()) < 8.0 for k in range(p["e"], it["s"] + 1)))
+                    and all(float(T[k].std()) < 8.0 for k in gap)
+                    and (float(T[p["b"] - 1].std()) >= 8.0 or float(T[it["b"]].std()) >= 8.0))
             if burst or touching or flat:
                 it["link"] = "flat" if flat else ("burst" if burst else "touching")
                 c.append(it)

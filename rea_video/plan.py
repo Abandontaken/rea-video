@@ -28,7 +28,7 @@ LABEL_ROUTE = {
 }
 NOTE = LangDict({
     "ai_video": "原片为 AI 生成：用视频模型重做；和哪些镜头一起生成、喂什么（参考原片、关键帧或首尾帧）按所选模型排，见复刻方案的生成单元",
-    "live_action": "原片为实拍：按拍摄方案（景别/机位/打光）重新拍摄（若想改用 AI 生成，运行 rea-video plan --mode ai）",
+    "live_action": "原片为实拍：按拍摄方案（景别/机位/打光）重新拍摄；也可以改用 AI 生成",
     "avatar": "数字人口播：先克隆/合成配音，再用数字人模型由人像 + 音频驱动",
     "cg_3d": "3D 渲染：可以用视频模型近似（见复刻方案的生成单元）；需要精确多角度时走 3D 建模 + Blender 渲染",
     "code_render": "代码渲染：让编程能力强的模型（如 Claude Opus 5.5 及以上、Gemini 4 系列）按节奏表、关键帧和版式写代码重建，可以参考 HyperFrames、Remotion 这类 HTML 视频框架；100% 可控，不需要视频模型",
@@ -40,7 +40,7 @@ NOTE = LangDict({
     "film_footage": "影视片段：画面剪自已有的电影/电视剧/短剧，复刻要找到原片对应片段再剪（版权属于片方，商用要授权）；不用原片时，按同样景别、机位和打光自己拍，或用 AI 做近似画面",
 }, en={
     "ai_video": "Source is AI-generated: remake it with a video model; which shots share a call and what it is fed (the source clip, keyframes or first / last frames) depend on the chosen model, see the generation units in the remake plan",
-    "live_action": "Source is live action: reshoot per the shooting plan (shot size / camera setup / lighting); run rea-video plan --mode ai to remake with AI instead",
+    "live_action": "Source is live action: reshoot per the shooting plan (shot size / camera setup / lighting); it can also be remade with AI instead",
     "avatar": "Digital-avatar talking head: clone or synthesize the voice first, then drive an avatar model from a portrait + the audio",
     "cg_3d": "3D render: a video model gives an approximation (see the generation units); for precise multiple angles, model in 3D and render in Blender",
     "code_render": "Code render: have a strong coding model (such as Claude Opus 5.5 or later, or the Gemini 4 series) rebuild it in code from the rhythm, key frames and layout, optionally on an HTML video framework such as HyperFrames or Remotion; 100% controllable, no video model needed",
@@ -301,8 +301,10 @@ def code_style(shot: dict) -> str:
     if kind in ("procedural", "neon"):
         return kind
     sure = {it.get("text") for it in text.get("items", []) if it.get("conf", 0) >= 0.85}
+    # chart values are bare figures ("1,280", "37%", "$4.2M"); counters inside a label ("87人", "第1首") are not a chart
     numbers = {w for tr in text.get("tracks", []) for w in tr.get("texts", [])
-               if w in sure and re.search(r"[1-9]", w)}  # "000" / "0" are usually OCR noise on shapes
+               if w in sure and re.search(r"[1-9]", w)  # "000" / "0" are usually OCR noise on shapes
+               and re.fullmatch(r"[-+−$¥€£]?\d[\d,.]*\s*(%|[kKmMbB]|万|亿)?", w.strip())}
     if len(numbers) >= 3:
         return "data"
     if facts.get("ui_text", 0.0) > 0.5 or facts.get("ui_gray", 0.0) > 0.5 or facts.get("text_like", 0.0) > 0.6:
@@ -411,8 +413,8 @@ class Planner:
                       for m in rule.get("prefer", []) if m in self.models and self.models[m]["status"] != "shutdown"]
         plan = {"label": label, "rule": rule_id, "route": rule.get("route", []), "candidates": candidates,
                 "verify": rule.get("verify", []), "executor": executor,
-                "note": T("动作是看点：用原片这段当动作驱动（`rea-video drive` 出驱动视频，见复刻方案「动作驱动」），不用首尾帧生成",
-                          "the moves are the point: drive them from this stretch of the source (`rea-video drive` writes the drive clips, see “Motion drive” "
+                "note": T("动作是看点：用原片这段当动作驱动（见复刻方案「动作驱动」），不用首尾帧生成",
+                          "the moves are the point: drive them from this stretch of the source (see “Motion drive” "
                           "in the remake plan) instead of first / last frame generation") if moved else NOTE.get(label, "")}
         dur = float(shot["duration"])
         mat = shot.get("material") or {}

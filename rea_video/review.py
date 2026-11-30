@@ -344,10 +344,33 @@ def apply_answers(breakdown: dict, answers: dict, by: str | None = None) -> dict
     pk = answers.get("packaging")
     if isinstance(pk, dict) and breakdown.get("packaging"):
         kinds = ("subtitle", "huazi", "title", "label", "counter", "scene")
-        clean_pk = {"stickers": {str(a["id"]): {"is_overlay": bool(a["is_overlay"]), "what": str(a.get("what", ""))[:80]}
-                                 for a in pk.get("stickers") or [] if isinstance(a, dict) and isinstance(a.get("is_overlay"), bool)},
-                    "text": {str(a["id"]): a["kind"] for a in pk.get("text") or [] if isinstance(a, dict) and a.get("kind") in kinds},
+        pk_data = breakdown["packaging"] if isinstance(breakdown["packaging"], dict) else {}
+        sticker_ids, text_ids = ({str(c["id"]) for c in rows if isinstance(c, dict) and "id" in c} if isinstance(rows, list) else set()
+                                 for rows in (pk_data.get("stickers"), pk_data.get("text_cues")))
+        clean_pk = {"stickers": {}, "text": {},
                     "missed": [m for m in pk.get("missed") or [] if isinstance(m, dict) and "t0" in m], "by": by}
+        for a in pk.get("stickers") or []:
+            if not isinstance(a, dict) or not isinstance(a.get("is_overlay"), bool):
+                continue
+            if "id" not in a:
+                problems.append("有一条贴纸答案没有 id，跳过")
+                continue
+            aid = str(a["id"])
+            if aid not in sticker_ids:
+                problems.append(f"{aid}: 没有这个贴纸")
+                continue
+            clean_pk["stickers"][aid] = {"is_overlay": bool(a["is_overlay"]), "what": str(a.get("what", ""))[:80]}
+        for a in pk.get("text") or []:
+            if not isinstance(a, dict) or a.get("kind") not in kinds:
+                continue
+            if "id" not in a:
+                problems.append("有一条包装文字答案没有 id，跳过")
+                continue
+            aid = str(a["id"])
+            if aid not in text_ids:
+                problems.append(f"{aid}: 没有这个包装文字")
+                continue
+            clean_pk["text"][aid] = a["kind"]
         if clean_pk["stickers"] or clean_pk["text"] or clean_pk["missed"]:
             breakdown["packaging"]["review"] = clean_pk
             pk_applied = {k: len(clean_pk[k]) for k in ("stickers", "text", "missed") if clean_pk[k]}

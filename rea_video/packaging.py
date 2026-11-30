@@ -654,13 +654,23 @@ def classify_cues(cues: list[dict], duration: float) -> None:
         changing = len({_norm(c["text"]) for c in lane})
         med = float(np.median([c["t1"] - c["t0"] for c in lane]))
         h = float(np.median([c["line_h"] for c in lane]))
+        # a caption burned into the subtitle band, with no outline or box of its own, is set a little larger than
+        # free-standing text: douyin lyrics come out at 7.1-7.2% of the frame height, which the 7% ceiling read as
+        # a label, so the whole subtitle track came out empty. Above the band, and on anything drawn with an
+        # outline or a box, the 7% ceiling stays.
+        band_cy = float(np.median([c["bbox"][1] + c["bbox"][3] / 2 for c in lane]))
+        # a caption is a line read across: a narrow vertical strip at the edge (a "results may vary" disclaimer) is not
+        wide = float(np.median([c["bbox"][2] for c in lane])) > float(np.median([c["bbox"][3] for c in lane]))
+        in_band = band_cy > 0.78 and wide and not any((c.get("style") or {}).get("stroke") or (c.get("style") or {}).get("box")
+                                            for c in lane)
+        h_max = 0.10 if in_band else 0.07
         tilted = float(np.median([abs(c["angle"]) for c in lane])) >= 4
         # readable lines (kinetic typography flashing words for a fraction of a second is not a subtitle track)
         # a lane of changing numbers is a counter / chart value drawn by the picture, not a subtitle track
         counter = changing >= 2 and all(_NUMERIC.fullmatch(_norm(c["text"])) for c in lane)
         # SHOT 01 → SHOT 02 → …, 第 1 步 → 第 2 步: the same words with a running number are a label, not lines read out
         numbered = changing >= 2 and len({_numbers(c["text"])[0] for c in lane}) == 1 and all(_numbers(c["text"])[1] for c in lane)
-        is_sub = ((changing >= 3 or (changing >= 2 and duration < 15)) and 0.7 <= med <= 7.0 and h < 0.07 and not tilted
+        is_sub = ((changing >= 3 or (changing >= 2 and duration < 15)) and 0.7 <= med <= 7.0 and h < h_max and not tilted
                   and not counter and not numbered)
         # words of a page / document in the picture (a screenshot, a recorded screen) can line up at one height and
         # change like a subtitle track. Each of them is one line among others of the same size on screen with it:
@@ -1439,6 +1449,8 @@ def analyze(path: str | Path, info: VideoInfo, cuts: list[float], out_dir: Path 
         next_first = min([o["_first"] for o in same if o["_first"] > c["_first"]], default=None)
         refine_cue(c, step, dstep, prev_last, next_first)
     for c in cues:
+        if info.duration > 0:  # the last sighting's frame interval can run past the file: a cue ends with the video
+            c["t1"] = max(c["t0"], min(c["t1"], info.duration))
         c.pop("_dense", None)
         c.pop("_last", None)
         c.pop("_first", None)

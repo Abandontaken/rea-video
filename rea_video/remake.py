@@ -84,7 +84,10 @@ def frame_bounds(shots: list[dict], fps: float) -> dict[int, tuple[int, int]]:
     exactly its count, so a cut lands on the original's frame and the lengths never add up to a drift against the
     original sound (seconds rounded per segment lose or gain a frame each, a few tenths of a second by the end)."""
     starts = [int(round(sh["start"] * fps)) for sh in shots]
-    ends = starts[1:] + [int(round(shots[-1]["end"] * fps))] if shots else []
+    last_end = int(round(shots[-1]["end"] * fps)) if shots else 0
+    if shots and shots[-1].get("end_frame"):  # the exact grid; `end` seconds can run past the video (see Shot.t)
+        last_end = int(shots[-1]["end_frame"])
+    ends = starts[1:] + [last_end] if shots else []
     return {sh["index"]: (a, max(1, z - a)) for sh, a, z in zip(shots, starts, ends)}
 
 
@@ -441,7 +444,9 @@ def assemble(breakdown_path: Path, results_path: Path, out_dir: Path | None = No
                 LOG.warning(overlay_log["error"])
     final = out_dir / "remake.mp4"
     if b["source"].get("has_audio"):
-        _ff(["-i", str(silent), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "aac", "-shortest", str(final)])
+        total = sum(n for _, n in bounds.values())
+        _ff(["-i", str(silent), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "aac",
+             "-t", f"{total / fps:.6f}", str(final)])
     else:
         final = silent
     compare = out_dir / "compare.mp4"

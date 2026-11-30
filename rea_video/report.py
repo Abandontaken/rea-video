@@ -247,10 +247,10 @@ def _head_md(b: dict) -> list[str]:
           T("- 判断可靠度 {c:.0%}，依据：{by}", "- Confidence {c:.0%}, based on: {by}", c=s["confidence"], by=_readers(b))]
     if _unseen(b):
         L.append(T("- ⚠️ **画面还没有人看过**：实拍 / AI / 3D / 代码渲染只靠像素统计，平台转码后经常整体判错。"
-                   "先开 VLM 或让 agent 看图复核（`rea-video review`），再按这份报告去复刻",
+                   "先开 VLM 或让 agent 看图复核，再按这份报告去复刻",
                    "- ⚠️ **Nobody has looked at the picture yet**: live action / AI / 3D / code render come from pixel statistics only and are "
                    "often wrong across the board after platform transcoding. Turn on a VLM or have an agent review the shots "
-                   "(`rea-video review`) before remaking from this report"))
+                   "before remaking from this report"))
     qs = entities.open_questions(b)
     if qs:
         L.append(T("- ⚠️ 有 {n} 处拿不准，见「不确定点」", "- ⚠️ {n} points are uncertain, see “Open questions”", n=len(qs)))
@@ -513,14 +513,14 @@ def _plan_md(b: dict) -> list[str]:
         drafts = [u["id"] for u in plan.get("units") or [] if u["id"] not in (plan.get("prompts") or {})]
         shaped = drafts and all(u.get("draft_format") for u in plan["units"] if u["id"] in drafts)
         tip = ((T("> ⚠️ {u} 的提示词是工具草稿，已按 {m} 的格式排好。生成前对照它的写法和同类优质提示词核对、改好，放进 `remake/prompts.json`；"
-                  "写好后 `rea-video plan` 会检查格式。",
+                  "写好后让 agent 再检查一遍格式。",
                   "> ⚠️ {u}: the prompts are the tool's drafts, already in {m}'s layout. Check them against the model's conventions and good "
-                  "prompts for similar shots, then put the finals into `remake/prompts.json`; `rea-video plan` then checks the format.",
+                  "prompts for similar shots, then put the finals into `remake/prompts.json` and have the agent check the format.",
                   u=join(drafts), m=m) if shaped else
                 T("> ⚠️ {u} 的提示词还是通用草稿。生成前按 {m} 的官方写法改好（或让 agent 用这个模型的提示词 skill 写），放进 `remake/prompts.json`，"
-                  "图片编号按单元里「参考图」的顺序；写好后 `rea-video plan` 会检查格式。",
+                  "图片编号按单元里「参考图」的顺序；写好后让 agent 再检查一遍格式。",
                   "> ⚠️ {u}: the prompts are still generic drafts. Rewrite them in {m}'s official format (or have the agent write them with that model's "
-                  "prompting skill) into `remake/prompts.json`, numbering images in the unit's reference order; `rea-video plan` then checks the format.",
+                  "prompting skill) into `remake/prompts.json`, numbering images in the unit's reference order, and have the agent check the format.",
                   u=join(drafts), m=m)) if drafts else "")
         n_calls = plan.get("calls") or len(plan["units"])
         sub(T("AI 生成", "AI generation"), [T("**分 {c} 次生成，共 {s:.0f} 秒**", "**{c} generation{p}, {s:.0f} s in total**", c=n_calls, p="" if n_calls == 1 else "s",
@@ -567,11 +567,10 @@ def _plan_md(b: dict) -> list[str]:
     elif _units_needed(b):
         head += [T("> 还没选视频模型。AI 镜头怎么分段、一次能出多长、能不能直接拿原片当参考、提示词怎么写，每个模型都不一样，"
                    "所以这部分要按你实际用的模型来排：告诉 agent 你用哪个模型或平台（即梦 / Seedance、可灵、Veo、海螺……），"
-                   "它会查这个模型的最新资料，跑 `rea-video plan <拆解目录> --model <模型>` 把方案补进来。",
+                   "它会查这个模型的最新资料，把方案补进来。",
                    "> No video model chosen yet. How the AI shots are grouped, how long one call can be, whether the source can be fed as a "
                    "reference and how prompts are written all differ by model, so this part is planned for the model you will use: tell the "
-                   "agent which model or platform (Seedance, Kling, Veo, Hailuo…); it looks the model up and runs "
-                   "`rea-video plan <folder> --model <model>` to fill this in."), ""]
+                   "agent which model or platform (Seedance, Kling, Veo, Hailuo…); it looks the model up and fills this in."), ""]
     head += [T("## 自己复刻：按这个顺序做", "## Remake it yourself: do it in this order"), "",
              T("复刻的是做法和节奏，不是照抄画面：保留每一段在讲什么，换成自己的内容和素材。",
                "Copy the method and the rhythm, not the pictures: keep what each part does and fill it with your own content and material."), ""]
