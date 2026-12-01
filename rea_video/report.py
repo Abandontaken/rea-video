@@ -233,10 +233,17 @@ def _story(b: dict) -> dict:
             "highlights": [h for h in (rs.get("highlights") or w.get("highlights") or []) if h]}
 
 
+def _display_size(src: dict) -> tuple[int, int]:
+    """(width, height) as shown: a portrait clip stored landscape with rotation metadata is portrait."""
+    w, h = int(src["width"]), int(src["height"])
+    return (h, w) if int(src.get("rotation") or 0) % 180 == 90 else (w, h)
+
+
 def _head_md(b: dict) -> list[str]:
     """The card: what it is, how it was made, how sure. Every number here appears nowhere else in the summary part."""
     s, src = b["summary"], b["source"]
-    orient = T("竖屏", "vertical") if src["height"] > src["width"] else T("横屏", "horizontal") if src["width"] > src["height"] else T("方屏", "square")
+    dw, dh = _display_size(src)
+    orient = T("竖屏", "vertical") if dh > dw else T("横屏", "horizontal") if dw > dh else T("方屏", "square")
     L = [T("# 这条视频是怎么做的：{f}", "# How this video was made: {f}", f=src["filename"]), ""]
     said = _story(b)["summary"] or _said_from_story(b)
     if said:
@@ -1322,7 +1329,8 @@ def _hero_line(x: str) -> str:
 
 def _hero_stats(b: dict) -> str:
     s, src = b["summary"], b["source"]
-    orient = T("竖屏", "Vertical") if src["height"] > src["width"] else T("横屏", "Horizontal") if src["width"] > src["height"] else T("方屏", "Square")
+    dw, dh = _display_size(src)
+    orient = T("竖屏", "Vertical") if dh > dw else T("横屏", "Horizontal") if dw > dh else T("方屏", "Square")
     cells = ((T("时长", "Length"), _mmss(src["duration"])), (orient, src["aspect_ratio"]), (T("镜头", "Shots"), s["shots"]),
              (T("平均镜长", "Avg shot"), f"{float(s['avg_shot_s']):.1f}s"))
     return "<div class='stats'>" + "".join(f"<div><b>{html.escape(str(v))}</b><span>{k}</span></div>" for k, v in cells) + "</div>"
