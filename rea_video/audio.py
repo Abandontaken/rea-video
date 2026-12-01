@@ -133,7 +133,8 @@ def _f0(x: np.ndarray, segs: list[list[float]], max_frames: int = 240) -> dict:
     f0s = []
     starts = []
     for a, b in segs:
-        starts += list(range(int(a * SR), max(int(a * SR), int(b * SR) - frame), frame))
+        start, end = max(0, int(a * SR)), min(len(x), int(b * SR))
+        starts += list(range(start, max(start, end - frame), frame))
     if not starts:
         return {}
     for s in np.array(starts)[np.linspace(0, len(starts) - 1, num=min(max_frames, len(starts))).astype(int)]:
@@ -165,7 +166,8 @@ def vocal_style(x: np.ndarray, Sh: np.ndarray, freqs: np.ndarray, voice_segs: li
     lo, hi = int(SR / 500), int(SR / 70)
     f0 = []
     for a, b in voice_segs:
-        for s in range(int(a * SR), int(b * SR) - frame, hop):
+        start, end = max(0, int(a * SR)), min(len(x), int(b * SR))
+        for s in range(start, end - frame, hop):
             seg = x[s:s + frame]
             if np.sqrt(np.mean(seg ** 2)) < 0.01:
                 f0.append(0.0)
@@ -453,8 +455,9 @@ def analyze_audio(path: str, cut_times: list[float] | None = None, visual_marks:
         beat_ac = float(ac[lo:hi].max() / (ac[0] + 1e-9)) if hi > lo and ac[0] > 0 else 0.0
         music_w.append(bool(bed or beat_ac > 0.35))
     speech_w, music_w = np.array(speech_w), np.array(music_w)
-    speech_segs = _runs(speech_w, 0.5)
-    music_segs = _runs(music_w, 0.5, min_len_s=1.5, merge_gap_s=1.0)
+    step_s = step * T_HOP
+    speech_segs = _runs(speech_w, step_s)
+    music_segs = _runs(music_w, step_s, min_len_s=1.5, merge_gap_s=1.0)
     speech_ratio = float(sum(b - a for a, b in speech_segs) / dur)
     music_ratio = float(sum(b - a for a, b in music_segs) / dur)
     voice = {"present": speech_ratio > 0.1, "ratio": round(speech_ratio, 3), "segments": speech_segs[:80]}
