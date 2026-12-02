@@ -695,6 +695,11 @@ def classify_cues(cues: list[dict], duration: float) -> None:
         cy = c["bbox"][1] + c["bbox"][3] / 2
         dur = c["t1"] - c["t0"]
         moving = c["drift"] > 0.04 and c["samples"] >= 2
+        # one band carries the captions. Two caption lanes can run together only when one sits directly under the
+        # other (a Chinese line with the English under it); further apart they are two places in the frame, and only
+        # the line read across can be the caption -- a one- or two-character word drawn elsewhere ("中" popping over
+        # the caption for 0.8 s) is a graphic on the picture, not a line of dialogue.
+        side = _caption_beside(c, cues) if c.get("_sub_lane") else None
         if moving and not (st.get("stroke") or st.get("box")):
             kind = "scene"
             why = [T("跟着画面移动、没有描边或底框", "moves with the picture, no outline or box")]
@@ -702,6 +707,11 @@ def classify_cues(cues: list[dict], duration: float) -> None:
             kind = "scene"
             why = [T("画面里页面/文档的字：和同字号的几行字同时出现、挨在一起",
                      "text of a page / document in the picture: one line in a block of same-size lines on screen together")]
+        elif side is not None:
+            kind = "label"
+            why = [T("同一时刻画面别处还有一句更长的字幕：这一条只有一两个字，是画在画面上的字，不是台词",
+                     "a longer caption is on screen at the same time, elsewhere in the frame: a one- or two-character "
+                     "text there is a graphic on the picture, not a line")]
         elif c.get("_sub_lane") and not (score >= 3 and c["line_h"] >= 0.05):
             kind = "subtitle"
         elif cy < 0.3 and (dur >= 0.5 * duration or dur >= 8) and not moving and c.get("_lane_texts", 1) == 1:
@@ -719,9 +729,28 @@ def classify_cues(cues: list[dict], duration: float) -> None:
         if moving and kind != "scene":
             c["follows"] = True  # tracked to an object in the picture (label with a leader / tag)
         c["band"] = _band(cy)
+    for c in cues:  # kept until every cue is classified: a caption is compared with the ones it shares the frame with
         c.pop("_sub_lane", None)
         c.pop("_page", None)
         c.pop("_lane_texts", None)
+
+
+def _caption_beside(c: dict, cues: list[dict], stack: float = 2.5) -> dict | None:
+    """Another caption on screen at the same time, further than a stacked second line away, holding more text than
+    this one. Two caption lanes that sit apart are two places in the frame, so the longer line is the caption."""
+    cy, h = c["bbox"][1] + c["bbox"][3] / 2, c["line_h"]
+    mine = len("".join(str(c.get("text") or "").split()))
+    for o in cues:
+        if o is c or not o.get("_sub_lane", True):
+            continue
+        ocy, oh = o["bbox"][1] + o["bbox"][3] / 2, o["line_h"]
+        if min(o["t1"], c["t1"]) - max(o["t0"], c["t0"]) < 0.15:  # not on screen together
+            continue
+        if abs(ocy - cy) <= stack * max(h, oh):  # stacked: a second line of the same caption (bilingual)
+            continue
+        if len("".join(str(o.get("text") or "").split())) > max(mine, 2) and mine <= 2:
+            return o
+    return None
 
 
 # ----------------------------------------------------------------------------- dense pass
