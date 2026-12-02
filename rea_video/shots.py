@@ -329,7 +329,9 @@ def _back_to_before(thumbs: list[np.ndarray], i: int) -> bool:
     if i < 3:
         return False
     cur = thumbs[i].astype(np.float32)
-    first = float(np.abs(cur - thumbs[i - 1].astype(np.float32)).mean()) + 1e-6
+    first = float(np.abs(cur - thumbs[i - 1].astype(np.float32)).mean())
+    if first < 0.5:  # no brightness change into frame i (a cut between two cards of equal luminance): nothing to return from
+        return False
     return min(float(np.abs(cur - thumbs[j].astype(np.float32)).mean()) for j in (i - 3, i - 2)) < 0.3 * first
 
 
