@@ -740,6 +740,8 @@ def _caption_beside(c: dict, cues: list[dict], stack: float = 2.5) -> dict | Non
     this one. Two caption lanes that sit apart are two places in the frame, so the longer line is the caption."""
     cy, h = c["bbox"][1] + c["bbox"][3] / 2, c["line_h"]
     mine = len("".join(str(c.get("text") or "").split()))
+    if cy > 0.78:  # the subtitle band is where captions are read: a short reply there ("嗯") is still a line
+        return None
     for o in cues:
         if o is c or not o.get("_sub_lane", True):
             continue
