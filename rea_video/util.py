@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable
 
 LOG = logging.getLogger("rea_video")
@@ -90,24 +90,39 @@ def _remember_source(src: dict, path: str) -> None:
         LOG.warning("could not remember where the source video is: %s", exc)
 
 
+def _is_rooted_path(path: str) -> bool:
+    """True for a POSIX, Windows drive, or UNC rooted path regardless of the host OS."""
+    return bool(path) and (PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute())
+
+
+def _path_name(path: str) -> str:
+    """File name of a POSIX or Windows path, regardless of the host OS."""
+    if PureWindowsPath(path).is_absolute() or ("\\" in path and "/" not in path):
+        return PureWindowsPath(path).name
+    return PurePosixPath(path).name
+
+
 def _portable_breakdown(data: Any, root: Path) -> Any:
     """A copy to write: the source path reduced to the file name, paths inside the package made relative."""
     if not isinstance(data, dict) or not isinstance(data.get("source"), dict):
         return data
     src = dict(data["source"])
     path = str(src.get("path") or "")
-    if path and Path(path).is_file():
+    if path and (Path(path).is_absolute() or not _is_rooted_path(path)) and Path(path).is_file():
         _remember_source(src, str(Path(path).resolve()))
     if path:
-        src["path"] = src.get("filename") or Path(path).name
+        src["path"] = src.get("filename") or _path_name(path)
     out = {**data, "source": src}
     stems = data.get("stems")
-    if isinstance(stems, dict) and Path(str(stems.get("effects") or "")).is_absolute():
-        try:
-            rel = Path(stems["effects"]).resolve().relative_to(Path(root).resolve() / "stems")
-            out["stems"] = {**stems, "effects": str(rel)}
-        except ValueError:
-            out["stems"] = {**stems, "effects": Path(stems["effects"]).name}
+    effects = str(stems.get("effects") or "") if isinstance(stems, dict) else ""
+    if _is_rooted_path(effects):
+        rel = None
+        if Path(effects).is_absolute():
+            try:
+                rel = Path(effects).resolve().relative_to(Path(root).resolve() / "stems").as_posix()
+            except (ValueError, OSError):
+                rel = None
+        out["stems"] = {**stems, "effects": rel or _path_name(effects)}
     return out
 
 

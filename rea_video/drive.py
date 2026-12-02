@@ -495,7 +495,7 @@ def drive(out: Path, shots: list[int] | None = None, depth: bool = False, clean:
             erased: list[str] = []
             frames, keep = [], []
             enc = _encoder(ddir / f"{name}.mp4", w, h, fps)
-            for i, f in enumerate(iter_frames(src, info, w, start=s0, duration=s1 - s0)):
+            for i, f in enumerate(iter_frames(src, info, w, start=s0, duration=s1 - s0, fps=fps)):
                 t = s0 + i / fps
                 m = _mask(boxes, t, f.shape[1], f.shape[0]) if boxes else None
                 if m is not None:

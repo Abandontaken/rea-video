@@ -12,7 +12,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from .util import BREAKDOWN, _portable_breakdown, _sources_file, _source_key, dumps_rows
+from .util import BREAKDOWN, _is_rooted_path, _path_name, _portable_breakdown, _sources_file, _source_key, dumps_rows
 
 TEXT = {".json", ".md", ".html", ".txt", ".vtt", ".yaml", ".yml", ".csv", ".ass", ".srt", ".jsonl"}
 JSON_SUFFIXES = {".json", ".jsonl"}
@@ -60,24 +60,34 @@ def file_has_local_path(f: Path) -> bool:
     return bool(local_paths(text))
 
 
+_WIN_CMD_PATH = re.compile(r'(?:^|\s|")(?:[A-Za-z]:\\|\\\\)')
+
+
+def _split_cmd(cmd: str) -> list[str]:
+    # Unquoted or double-quoted Windows paths (`C:\...`, `\\server\...`) lose backslashes under POSIX shlex.
+    if _WIN_CMD_PATH.search(cmd):
+        return [x[1:-1] if len(x) >= 2 and x[0] == x[-1] and x[0] in "\"'" else x for x in shlex.split(cmd, posix=False)]
+    return shlex.split(cmd)
+
+
 def _command(cmd: str) -> str:
     """A `rea-video tiles` command that runs from the package root."""
     try:
-        t = shlex.split(cmd)
+        t = _split_cmd(cmd)
     except ValueError:
         return cmd
     if t[:2] != ["rea-video", "tiles"] or len(t) < 3:
         return cmd
     t[2] = "."
     if "-o" in t[:-1]:
-        t[t.index("-o") + 1] = Path(t[t.index("-o") + 1]).name
+        t[t.index("-o") + 1] = _path_name(t[t.index("-o") + 1])
     return " ".join(x if "{" in x else shlex.quote(x) for x in t)
 
 
 def _clean_review(d: dict) -> dict:
     d = dict(d)
     if d.get("video"):
-        d["video"] = Path(str(d["video"])).name
+        d["video"] = _path_name(str(d["video"]))
     if d.get("zoom_cmd"):
         d["zoom_cmd"], d["zoom_cmd_cwd"] = _command(d["zoom_cmd"]), "package root"
     if isinstance(d.get("shots"), list):
@@ -93,9 +103,9 @@ def _clean_named(d: dict, *keys: str) -> dict:
     d = dict(d)
     for k in keys:
         if k == "source.path" and isinstance(d.get("source"), dict) and d["source"].get("path"):
-            d["source"] = {**d["source"], "path": Path(str(d["source"]["path"])).name}
+            d["source"] = {**d["source"], "path": _path_name(str(d["source"]["path"]))}
         elif k == "video" and d.get("video"):
-            d["video"] = Path(str(d["video"])).name
+            d["video"] = _path_name(str(d["video"]))
     return d
 
 
@@ -129,13 +139,14 @@ def clean_package(root: Path, apply: bool = False) -> dict:
         raise ValueError(f"{BREAKDOWN} is not a breakdown")
     src = b.get("source") or {}
     res: dict[str, Any] = {"package": str(root), "cleaned": [], "kept": [], "error": None}
-    source_is_local = Path(str(src.get("path") or "")).is_absolute()
+    src_path = str(src.get("path") or "")
+    source_is_local = _is_rooted_path(src_path)
     jobs: list[tuple[Path, str, Any, bool]] = []
-    if source_is_local or (isinstance(b.get("stems"), dict) and Path(str(b["stems"].get("effects") or "")).is_absolute()):
+    if source_is_local or (isinstance(b.get("stems"), dict) and _is_rooted_path(str(b["stems"].get("effects") or ""))):
         res["cleaned"].append(BREAKDOWN)
         if apply:
             new = _portable_breakdown(b, root)  # also records where the video is
-            if source_is_local and Path(src["path"]).is_file() and not _remembered(src):
+            if source_is_local and Path(src_path).is_absolute() and Path(src_path).is_file() and not _remembered(src):
                 res["error"] = f"could not record the source video in {_sources_file()}; package left as it was"
                 res["cleaned"] = []
                 return res
