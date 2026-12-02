@@ -624,6 +624,14 @@ def _block_lines(c: dict, cues: list[dict]) -> int:
     return n
 
 
+def _crowd(c: dict, cues: list[dict]) -> int:
+    """Other lines of about the same size on screen anywhere in the frame halfway through this one. A caption is
+    read one line at a time (two with a translation under it); a screen or page filmed or recorded in the picture
+    shows many lines of its size at once."""
+    t = (c["t0"] + c["t1"]) / 2
+    return sum(1 for o in cues if o is not c and o["t0"] <= t < o["t1"] and 0.7 <= o["line_h"] / max(c["line_h"], 1e-6) <= 1.4)
+
+
 def _aligned(lane: list[dict]) -> bool:
     """Lines of one subtitle track share a horizontal anchor: centred, left- or right-aligned. Words of a page
     (a menu, a file list, a button) that happen to sit at the same height are scattered across it."""
@@ -650,6 +658,7 @@ def classify_cues(cues: list[dict], duration: float) -> None:
                 break
         else:
             lanes.append([c])
+    crowded: dict[int, list[dict]] = {}
     for lane in lanes:
         changing = len({_norm(c["text"]) for c in lane})
         med = float(np.median([c["t1"] - c["t0"] for c in lane]))
@@ -683,12 +692,27 @@ def classify_cues(cues: list[dict], duration: float) -> None:
                 page = {id(c) for c in lane}
             elif not _aligned(lane):
                 page = {id(c) for c in lane if block[id(c)] >= 2}
+            # a screen filmed or recorded in the picture: its lines sit next to others of their size and share the
+            # frame with many more, where a caption stands alone. Settled below, once the caption track is known
+            if (len(page) < len(lane) and float(np.median(list(block.values()))) >= 2
+                    and float(np.median([_crowd(c, cues) for c in lane])) >= 4):
+                crowded[id(lane)] = lane
         for c in lane:
             c["_counter"] = counter
             c["lane"] = lanes.index(lane)
             c["_page"] = id(c) in page
             c["_sub_lane"] = is_sub and not c["_page"]
             c["_lane_texts"] = changing
+    # such a screen can sit right where the captions run and take a caption into its lane: a line at the place and
+    # size of the caption track (the subtitle lane with the most lines) is still a caption
+    track = max((ln for ln in lanes if id(ln) not in crowded and any(c["_sub_lane"] for c in ln)), key=len, default=[])
+    tcy = float(np.median([c["bbox"][1] + c["bbox"][3] / 2 for c in track])) if track else 0.0
+    th = float(np.median([c["line_h"] for c in track])) if track else 0.0
+    for lane in crowded.values():
+        for c in lane:
+            if not (track and abs(c["bbox"][1] + c["bbox"][3] / 2 - tcy) < max(0.03, 1.2 * th)
+                    and abs(c["line_h"] - th) < 0.35 * th):
+                c["_page"], c["_sub_lane"] = True, False
     for c in cues:
         st = c.get("style") or {}
         score, why = _decor_score(c)
@@ -705,8 +729,8 @@ def classify_cues(cues: list[dict], duration: float) -> None:
             why = [T("跟着画面移动、没有描边或底框", "moves with the picture, no outline or box")]
         elif c.get("_page"):
             kind = "scene"
-            why = [T("画面里页面/文档的字：和同字号的几行字同时出现、挨在一起",
-                     "text of a page / document in the picture: one line in a block of same-size lines on screen together")]
+            why = [T("画面里页面/屏幕上的字：和好几行同字号的字同时出现",
+                     "text of a page / screen in the picture: one line among several same-size lines on screen together")]
         elif side is not None:
             kind = "label"
             why = [T("同一时刻画面别处还有一句更长的字幕：这一条只有一两个字，是画在画面上的字，不是台词",
