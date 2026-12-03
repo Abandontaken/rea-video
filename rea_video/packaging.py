@@ -624,6 +624,14 @@ def _block_lines(c: dict, cues: list[dict]) -> int:
     return n
 
 
+def _crowd(c: dict, cues: list[dict]) -> int:
+    """Other lines of about the same size on screen anywhere in the frame halfway through this one. A caption is
+    read one line at a time (two with a translation under it); a screen or page filmed or recorded in the picture
+    shows many lines of its size at once."""
+    t = (c["t0"] + c["t1"]) / 2
+    return sum(1 for o in cues if o is not c and o["t0"] <= t < o["t1"] and 0.7 <= o["line_h"] / max(c["line_h"], 1e-6) <= 1.4)
+
+
 def _aligned(lane: list[dict]) -> bool:
     """Lines of one subtitle track share a horizontal anchor: centred, left- or right-aligned. Words of a page
     (a menu, a file list, a button) that happen to sit at the same height are scattered across it."""
@@ -650,6 +658,7 @@ def classify_cues(cues: list[dict], duration: float) -> None:
                 break
         else:
             lanes.append([c])
+    crowded: dict[int, list[dict]] = {}
     for lane in lanes:
         changing = len({_norm(c["text"]) for c in lane})
         med = float(np.median([c["t1"] - c["t0"] for c in lane]))
@@ -683,25 +692,50 @@ def classify_cues(cues: list[dict], duration: float) -> None:
                 page = {id(c) for c in lane}
             elif not _aligned(lane):
                 page = {id(c) for c in lane if block[id(c)] >= 2}
+            # a screen filmed or recorded in the picture: its lines sit next to others of their size and share the
+            # frame with many more, where a caption stands alone. Settled below, once the caption track is known
+            if (len(page) < len(lane) and float(np.median(list(block.values()))) >= 2
+                    and float(np.median([_crowd(c, cues) for c in lane])) >= 4):
+                crowded[id(lane)] = lane
         for c in lane:
             c["_counter"] = counter
             c["lane"] = lanes.index(lane)
             c["_page"] = id(c) in page
             c["_sub_lane"] = is_sub and not c["_page"]
             c["_lane_texts"] = changing
+    # such a screen can sit right where the captions run and take a caption into its lane: a line at the place and
+    # size of the caption track (the subtitle lane with the most lines) is still a caption
+    track = max((ln for ln in lanes if id(ln) not in crowded and any(c["_sub_lane"] for c in ln)), key=len, default=[])
+    tcy = float(np.median([c["bbox"][1] + c["bbox"][3] / 2 for c in track])) if track else 0.0
+    th = float(np.median([c["line_h"] for c in track])) if track else 0.0
+    for lane in crowded.values():
+        for c in lane:
+            if not (track and abs(c["bbox"][1] + c["bbox"][3] / 2 - tcy) < max(0.03, 1.2 * th)
+                    and abs(c["line_h"] - th) < 0.35 * th):
+                c["_page"], c["_sub_lane"] = True, False
     for c in cues:
         st = c.get("style") or {}
         score, why = _decor_score(c)
         cy = c["bbox"][1] + c["bbox"][3] / 2
         dur = c["t1"] - c["t0"]
         moving = c["drift"] > 0.04 and c["samples"] >= 2
+        # one band carries the captions. Two caption lanes can run together only when one sits directly under the
+        # other (a Chinese line with the English under it); further apart they are two places in the frame, and only
+        # the line read across can be the caption -- a one- or two-character word drawn elsewhere ("中" popping over
+        # the caption for 0.8 s) is a graphic on the picture, not a line of dialogue.
+        side = _caption_beside(c, cues) if c.get("_sub_lane") else None
         if moving and not (st.get("stroke") or st.get("box")):
             kind = "scene"
             why = [T("跟着画面移动、没有描边或底框", "moves with the picture, no outline or box")]
         elif c.get("_page"):
             kind = "scene"
-            why = [T("画面里页面/文档的字：和同字号的几行字同时出现、挨在一起",
-                     "text of a page / document in the picture: one line in a block of same-size lines on screen together")]
+            why = [T("画面里页面/屏幕上的字：和好几行同字号的字同时出现",
+                     "text of a page / screen in the picture: one line among several same-size lines on screen together")]
+        elif side is not None:
+            kind = "label"
+            why = [T("同一时刻画面别处还有一句更长的字幕：这一条只有一两个字，是画在画面上的字，不是台词",
+                     "a longer caption is on screen at the same time, elsewhere in the frame: a one- or two-character "
+                     "text there is a graphic on the picture, not a line")]
         elif c.get("_sub_lane") and not (score >= 3 and c["line_h"] >= 0.05):
             kind = "subtitle"
         elif cy < 0.3 and (dur >= 0.5 * duration or dur >= 8) and not moving and c.get("_lane_texts", 1) == 1:
@@ -719,9 +753,30 @@ def classify_cues(cues: list[dict], duration: float) -> None:
         if moving and kind != "scene":
             c["follows"] = True  # tracked to an object in the picture (label with a leader / tag)
         c["band"] = _band(cy)
+    for c in cues:  # kept until every cue is classified: a caption is compared with the ones it shares the frame with
         c.pop("_sub_lane", None)
         c.pop("_page", None)
         c.pop("_lane_texts", None)
+
+
+def _caption_beside(c: dict, cues: list[dict], stack: float = 2.5) -> dict | None:
+    """Another caption on screen at the same time, further than a stacked second line away, holding more text than
+    this one. Two caption lanes that sit apart are two places in the frame, so the longer line is the caption."""
+    cy, h = c["bbox"][1] + c["bbox"][3] / 2, c["line_h"]
+    mine = len("".join(str(c.get("text") or "").split()))
+    if cy > 0.78:  # the subtitle band is where captions are read: a short reply there ("嗯") is still a line
+        return None
+    for o in cues:
+        if o is c or not o.get("_sub_lane", True):
+            continue
+        ocy, oh = o["bbox"][1] + o["bbox"][3] / 2, o["line_h"]
+        if min(o["t1"], c["t1"]) - max(o["t0"], c["t0"]) < 0.15:  # not on screen together
+            continue
+        if abs(ocy - cy) <= stack * max(h, oh):  # stacked: a second line of the same caption (bilingual)
+            continue
+        if len("".join(str(o.get("text") or "").split())) > max(mine, 2) and mine <= 2:
+            return o
+    return None
 
 
 # ----------------------------------------------------------------------------- dense pass
