@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .readings import shot_description, shot_overlay_text
 from . import aspects, entities, narrative, performance, playbook
-from .classify import LABEL_ZH
+from .classify import LABEL_ZH, mix_text
 from .i18n import LangDict, T, join, lang, semi, shot_ids
 from .packaging import cue_rows, layer_name, anchor_text
 from .production import report_md as production_md
@@ -369,6 +369,7 @@ def _layers_md(b: dict) -> list[str]:
         n_by[r["base"]["label_zh"]] = n_by.get(r["base"]["label_zh"], 0) + 1
     pic = join(T("{l} {n} 镜（{p}）", "{l} {n} shot{s} ({p})", l=m["label_zh"], n=n_by.get(m["label_zh"], 0),
                  s="" if n_by.get(m["label_zh"]) == 1 else "s", p=_pct(m["ratio"]))
+               + (T("，待确认", ", to confirm") if m.get("unconfirmed") else "")
                for m in s["production_mix"] if n_by.get(m["label_zh"]))
     pic_how = _picture_how(b) or s.get("production") or "—"
     rm = s.get("real_material") or {}
@@ -1350,7 +1351,7 @@ def _toc(body: str) -> str:
 def _mix_bar(b: dict) -> str:
     esc = html.escape
     return "<div class='mix'>" + "".join(
-        f"<div class='bar' style='flex:{m['ratio']};background:rgb({','.join(str(c) for c in LABEL_COLOR.get(m['label'], (80, 80, 80)))})' title='{esc(m['label_zh'])}'>{esc(m['label_zh'])} {m['ratio']:.0%}</div>"
+        f"<div class='bar' style='flex:{m['ratio']};background:rgb({','.join(str(c) for c in LABEL_COLOR.get(m['label'], (80, 80, 80)))})' title='{esc(m['label_zh'])}'>{esc(mix_text(m))}</div>"
         for m in b["summary"]["production_mix"]) + "</div>"
 
 

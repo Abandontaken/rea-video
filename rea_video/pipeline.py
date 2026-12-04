@@ -1063,7 +1063,14 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
         return bool(op) and (op.get("label_probs") or {}).get(r["base"]["label"], 0.0) >= 0.6
 
     eyed = sum(r["duration"] for r in shot_records if r["base"].get("uncertain") and _eye_agrees(r))
-    doubtful = sum(r["duration"] for r in shot_records if r["base"].get("uncertain") and not _eye_agrees(r))
+    for r in shot_records:
+        if r["base"].get("uncertain") and not _eye_agrees(r):
+            r["base"]["unconfirmed"] = True  # no image reader backs this label yet: renderers and the sound read skip it
+    doubtful = sum(r["duration"] for r in shot_records if r["base"].get("unconfirmed"))
+    unconf: dict[str, float] = {}
+    for r in shot_records:
+        if r["base"].get("unconfirmed"):
+            unconf[r["base"]["label"]] = unconf.get(r["base"]["label"], 0.0) + r["duration"]
     if doubtful / total > 0.5:  # most of the split is unproven: lead with that instead of a share nobody can stand behind
         sure: dict[str, float] = {}
         for r in shot_records:
@@ -1120,7 +1127,8 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
         verdict += semi() + T("剪辑卡在音乐节拍上", "cuts land on the music beat")
     summary = {
         "duration": breakdown["source"]["duration"], "shots": len(shot_records), "verdict": verdict,
-        "production_mix": [{"label": k, "label_zh": LABEL_ZH[k], "seconds": round(v, 2), "ratio": round(v / total, 4)} for k, v in mix_sorted],
+        "production_mix": [{"label": k, "label_zh": LABEL_ZH[k], "seconds": round(v, 2), "ratio": round(v / total, 4),
+                            **({"unconfirmed": round(unconf[k] / total, 4)} if unconf.get(k) else {})} for k, v in mix_sorted],
         "overlay_kinds": overlay_kinds, "confidence": round(conf, 3),
         "transitions": {t: sum(1 for r in shot_records if r["transition_in"] == t) for t in sorted({r["transition_in"] for r in shot_records})},
         "avg_shot_s": round(total / max(1, len(shot_records)), 2),

@@ -72,6 +72,17 @@ DET_WEIGHT = {"static_hold": 1.6, "still_motion": 1.4, "code_render": 1.0, "scre
 VLM_WEIGHT = 0.7
 
 
+def mix_text(m: dict) -> str:
+    """One production-mix entry for people: "实拍 100%", with the share no image reader has confirmed yet."""
+    s = f"{m['label_zh']} {m['ratio']:.0%}"
+    u = m.get("unconfirmed") or 0.0
+    if u >= m["ratio"] - 0.005 and u > 0:
+        return s + T("（待确认）", " (to confirm)")
+    if u >= 0.005:
+        return s + T("（其中 {u:.0%} 待确认）", " ({u:.0%} of it to confirm)", u=u)
+    return s
+
+
 def _sig(x: float) -> float:
     return 1.0 / (1.0 + math.exp(-x))
 

@@ -105,6 +105,7 @@ def classify_sound_sources(b: dict, meta: dict | None = None) -> dict:
     labels = [s["base"]["label"] for s in shots]
     ai_share = sum(s["duration"] for s in shots if s["base"]["label"] in ("ai_video", "avatar")) / max(dur, 1e-6)
     live_share = sum(s["duration"] for s in shots if s["base"]["label"] == "live_action") / max(dur, 1e-6)
+    live_unconfirmed = any(s["base"].get("unconfirmed") for s in shots if s["base"]["label"] == "live_action")
     music = audio.get("music") or {}
     voice = audio.get("voice") or {}
     clip = b.get("per_clip_audio") or {}
@@ -225,7 +226,9 @@ def classify_sound_sources(b: dict, meta: dict | None = None) -> dict:
             ev.append(T("VLM 判断为真人声音", "The VLM hears a human voice"))
         if live_share > 0.5:
             p["human_recording"] += 0.8
-            ev.append(T("{s:.0%} 的画面是实拍：人声多为同期录音或真人配音", "{s:.0%} of the picture is live footage: the voice is most likely location sound or a human voice-over", s=live_share))
+            ev.append(T("{s:.0%} 的画面偏实拍（还没看图确认）：人声多为同期录音或真人配音", "{s:.0%} of the picture leans live footage (not yet confirmed by an image reader): the voice is most likely location sound or a human voice-over", s=live_share)
+                      if live_unconfirmed else
+                      T("{s:.0%} 的画面是实拍：人声多为同期录音或真人配音", "{s:.0%} of the picture is live footage: the voice is most likely location sound or a human voice-over", s=live_share))
         if ai_share > 0.4 and clip.get("resets_at_cuts"):
             p["ai_video_native"] += 1.0
             ev.append(T("背景声在每个切点跳变、画面是 AI 视频：人声很可能是视频模型连同画面一起生成的（如 Seedance/Veo/H3 原生音频）",
