@@ -253,9 +253,9 @@ def _head_md(b: dict) -> list[str]:
                 d=_mmss(src["duration"]), o=orient, ar=src["aspect_ratio"], n=s["shots"], avg=f"{float(s['avg_shot_s']):.1f}"),
           T("- 判断可靠度 {c:.0%}，依据：{by}", "- Confidence {c:.0%}, based on: {by}", c=s["confidence"], by=_readers(b))]
     if _unseen(b):
-        L.append(T("- ⚠️ **画面还没有人看过**：实拍 / AI / 3D / 代码渲染只靠像素统计，平台转码后经常整体判错。"
+        L.append(T("- ⚠️ **画面还没经过看图模型**：实拍 / AI / 3D / 代码渲染只靠像素统计，平台转码后经常整体判错。"
                    "先开 VLM 或让 agent 看图复核，再按这份报告去复刻",
-                   "- ⚠️ **Nobody has looked at the picture yet**: live action / AI / 3D / code render come from pixel statistics only and are "
+                   "- ⚠️ **No image model has looked at the picture yet**: live action / AI / 3D / code render come from pixel statistics only and are "
                    "often wrong across the board after platform transcoding. Turn on a VLM or have an agent review the shots "
                    "before remaking from this report"))
     qs = entities.open_questions(b)

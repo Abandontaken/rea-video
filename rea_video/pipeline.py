@@ -638,6 +638,17 @@ def _ai_or_live_doubt(label: str, facts: dict, prov: dict, vctx: dict, seen_live
              "Live action or AI, to confirm: the picture comes from 24fps material with no AIGC label, not the signature of native 30fps phone footage")
 
 
+def _unseen_doubt(label: str, prov: dict) -> str | None:
+    """AI vs live action with no image reader at all. Frame rate, noise and container tags can all be changed after the
+    fact (frame interpolation, re-encodes, exporting on a phone), so only an AIGC label settles it without looking."""
+    aigc = prov.get("aigc")
+    if label not in AI_LIVE_AXIS or (isinstance(aigc, dict) and aigc.get("label") in ("1", "2", "3")):
+        return None
+    return T("实拍还是 AI 待看图确认：还没有看图模型（VLM 或能看图的 agent）看过画面，帧率、噪声和设备信息都能被插帧、转码、手机导出改掉",
+             "Live action or AI, to confirm by an image model: no VLM or image-reading agent has looked at the frames yet, and frame rate, noise and device tags "
+             "can all be changed by frame interpolation, re-encodes or a phone export")
+
+
 def _user_real(material: dict, real: bool) -> None:
     """Apply the user's answer to "does this shot use real (user-supplied) material?"."""
     if real and not material["has_real_material"]:
@@ -941,6 +952,11 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
             and not (vt and group_of(_top_group_label(vt)) != group_of(label))
         doubt = None if decided == "user" or confirmed else _ai_or_live_doubt(label, rec["deterministic"]["facts"], prov, vctx, seen_live,
                                                                                seen=bool(seen.get("label_probs")))
+        if not doubt and decided != "user" and not confirmed:
+            # an image reader against the tools on "generated or filmed" stays a question, not a footnote under a sure label
+            doubt = rec["base"].get("disputed") if label in AI_LIVE_AXIS else None
+            if not doubt and not seen.get("label_probs"):
+                doubt = _unseen_doubt(label, prov)
         if not doubt and decided != "user" and label in UNMEASURED and not (rec.get("vlm") and rec.get("review")):
             doubt = (T("{l}只有一方看图判断（工具测不出这一类）：", "{l} rests on a single image reader (the tools cannot measure this class): ", l=LABEL_ZH[label]) +
                      (T("定格动画和 AI 视频、实拍容易混", "stop motion is easily confused with AI video and live action") if label == "stop_motion"
@@ -986,10 +1002,10 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
                                            seen or None, moving=fam != "frozen")
         if user.get("real_material") is not None:
             _user_real(rec["material"], bool(user["real_material"]))
-        elif label == "live_action" and not seen and rec["base"]["confidence"] < 0.6:
-            # pixels alone cannot tell the author's own footage from a cut-in film / drama clip: say so instead of
-            # promising "the user's material" (still counted as real material, only the wording changes)
-            note = T("（自己拍的还是影视片段，看图确认）", " (own footage or a film / drama clip, confirm by looking)")
+        elif label == "live_action" and not seen:
+            # pixels alone cannot tell filmed from generated, nor the author's own footage from a cut-in film / drama clip:
+            # say so instead of promising "the user's material" (still counted as real material, only the wording changes)
+            note = T("（是不是实拍、自己拍的还是影视片段，都要看图确认）", " (whether it is filmed at all, and own footage or a film / drama clip, confirm by looking)")
             rec["material"]["origin_zh"] += note
             for it in rec["material"]["items"]:
                 if it["kind"] == "real_footage" and it["region"] == "full":
@@ -1039,9 +1055,9 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     unsure = sum(r["duration"] for r in shot_records if r["base"]["label"] in ("ai_video", "live_action")
                  and r["base"]["confidence"] < 0.65
                  and (r.get("deterministic") or {}).get("facts", {}).get("transcode_degraded"))
-    if unsure / total > 0.3 and not any(visual_opinion(r) for r in shot_records):
-        verdict += T("（其中 {r:.0%} 时长实拍还是 AI 待确认：平台转码抹掉了噪声证据，需开 VLM 或人工看画面）",
-                     " ({r:.0%} of the duration is live action or AI, to confirm: the platform transcode erased the noise evidence, needs a VLM pass or a human look at the frames)",
+    if unsure / total > 0.3 and doubtful / total <= 0.5 and not any(visual_opinion(r) for r in shot_records):
+        verdict += T("（其中 {r:.0%} 时长实拍还是 AI 待确认：平台转码抹掉了噪声证据，需开 VLM 或让 agent 看图复核）",
+                     " ({r:.0%} of the duration is live action or AI, to confirm: the platform transcode erased the noise evidence, needs a VLM pass or an agent review of the frames)",
                      r=unsure / total)
     if (vctx.get("film_hint_share") or 0) > 0.3 and not any(r["base"]["label"] == "film_footage" for r in shot_records):
         verdict += T("（其中 {r:.0%} 时长有影视片段线索（黑边版式），可能是影视解说或混剪，需看图确认）",

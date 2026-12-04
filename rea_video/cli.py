@@ -104,9 +104,14 @@ def cmd_decompose(args) -> int:
                   workers=args.workers, engine=args.engine or pref("engine"), platform_meta=meta, stems=stems,
                   packaging=not args.no_packaging, lang=lang, asr=not args.no_asr, max_shots_vlm=max(1, args.max_vlm_shots),
                   speakers=not args.no_speakers, survey=not args.no_survey, moments=not args.no_moments)
-    print(json.dumps({"out": str(out), "verdict": b["summary"]["verdict"], "shots": b["summary"]["shots"],
-                      "confidence": b["summary"]["confidence"], "vlm": b["summary"]["vlm"],
-                      "report": str(out / "report.html")}, ensure_ascii=False, indent=2))
+    res = {"out": str(out), "verdict": b["summary"]["verdict"], "shots": b["summary"]["shots"],
+           "confidence": b["summary"]["confidence"], "vlm": b["summary"]["vlm"], "report": str(out / "report.html")}
+    unseen = [s["id"] for s in b["shots"] if (s.get("base") or {}).get("uncertain") and not (s.get("vlm") or s.get("review"))]
+    if unseen:
+        res["next"] = U(f"{len(unseen)} 个镜头还没经过看图模型，结论待确认：能看图的 agent 先跑 rea-video review {out} 看图、apply-review 并入，再回答是不是 AI；看不了图就配 VLM 后加 --vlm 重跑",
+                        f"{len(unseen)} shots have not been through an image model yet and stay unconfirmed: an agent that can see images runs rea-video review {out}, "
+                        "looks at the frames and runs apply-review before answering whether it is AI; an agent that cannot should configure a VLM and rerun with --vlm")
+    print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0
 
 
