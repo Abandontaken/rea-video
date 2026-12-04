@@ -598,7 +598,8 @@ def _ai_or_live_doubt(label: str, facts: dict, prov: dict, vctx: dict, seen_live
                  "{l} or film / TV footage, to confirm: {h}; a clip cut from a film or series cannot be told from {l} by pixels, needs an image reader "
                  "(recognisable actors or series, a channel logo, the scale of extras and sets)",
                  l=LABEL_ZH[label], h=join(FILM_HINT_ZH[k] for k in hints))
-    if label == "ai_video" and facts.get("pulldown") in PULLDOWN_24 and not (prov.get("hints") or {}).get("generator"):
+    has_aigc = bool((prov.get("hints") or {}).get("generator") or prov.get("platform_aigc"))
+    if label == "ai_video" and facts.get("pulldown") in PULLDOWN_24 and not has_aigc:
         # a cinema / mirrorless camera shooting 24p and exported at 30 fps leaves the same cadence as a generator:
         # measured on a phone clip converted 30 -> 24 -> 30, the tools call it AI at 89%
         if seen_live >= 0.5:
@@ -607,7 +608,7 @@ def _ai_or_live_doubt(label: str, facts: dict, prov: dict, vctx: dict, seen_live
         if not seen:
             return T("AI 还是 24p 相机实拍 / 影视片段待确认：只有帧率证据（24fps 源，电影和电视剧也是这个帧率）、没有 AIGC 标识，需要看图确认",
                      "AI, 24p camera footage or film / TV footage, to confirm: only frame-rate evidence (a 24fps source, which films and TV share) and no AIGC label, needs an image reader")
-    if label == "ai_video" and facts.get("pulldown") == "interpolated" and not (prov.get("hints") or {}).get("generator"):
+    if label == "ai_video" and facts.get("pulldown") == "interpolated" and not has_aigc:
         # a sharpness rhythm with no duplicate frames: a re-encode whose platform tags were stripped leaves the same rhythm
         if seen_live >= 0.5:
             return T("AI 还是实拍待确认：只有清晰度节奏、没有重复帧（重新压缩也会留下），看图的一方认为是实拍，又没有 AIGC 标识",
@@ -616,7 +617,7 @@ def _ai_or_live_doubt(label: str, facts: dict, prov: dict, vctx: dict, seen_live
                  "AI or live action, to confirm: only a sharpness rhythm, no duplicate frames (re-encodes leave it too) and no AIGC label, needs an image reader")
     fps = vctx.get("fps") or 0
     if (label == "ai_video" and not seen and not facts.get("pulldown") and not facts.get("transcode_degraded")
-            and not (prov.get("hints") or {}).get("generator") and not 23.5 <= fps <= 25.5):
+            and not has_aigc and not 23.5 <= fps <= 25.5):
         # a 30/60 fps file with no frame-rate marks and no label (a native 24/25 fps file is itself a generator's rate):
         # the AI call rests on the picture being clean (little sensor noise). Platform
         # re-encodes (X, YouTube, Bilibili ... downloads, and any file whose platform tags were stripped) wipe the noise too
@@ -725,12 +726,25 @@ def _label_at(shots: list[dict], t: float) -> str | None:
     return (r.get("base") or {}).get("label") if r else None
 
 
+def _hard_ai_live_evidence(d: str, facts: dict, vctx: dict, prov: dict | None) -> bool:
+    """Does a confident AI / live-action call rest on frame-rate or container-provenance evidence rather than pixel
+    noise alone? 30fps without duplicates and high spatial / temporal noise occur in 30fps generators (Grok, Kling,
+    Seedance ...) and volumetric clouds / grain, so `live_action` only locks out an image reader when backed by native
+    high frame rate (>=48fps) or capture-device tags; `ai_video` / `avatar` locks unless its only cue is sharpness rhythm."""
+    if d == "live_action":
+        hints = (prov or {}).get("hints") or {}
+        return bool(facts.get("native_hfr") or hints.get("camera"))
+    if d in ("ai_video", "avatar"):
+        return facts.get("pulldown") != "interpolated" and not bool((prov or {}).get("platform_aigc") and not ((prov or {}).get("hints") or {}).get("generator"))
+    return False
+
+
 def _vlm_gate(rec: dict, vprobs: dict | None, vctx: dict, prov: dict | None = None) -> dict | None:
     """When only one image reader answered (the VLM, or an agent review, not both), let it decide only where
     image readers have proved reliable. Measured on eval/articles + holdout + holdout2: they fix 3D vs
-    code-render vs screen-capture confusions, but on the AI / live-action / avatar axis they are confidently
-    wrong, where the tools have frame-rate and container evidence. With both readers, _majority arbitrates.
-    Returns the probs to fuse, or None to ignore them."""
+    code-render vs screen-capture confusions, and decide 30fps AI vs filmed footage when neither frame-rate
+    nor container tags settle it; where hard frame-rate or provenance evidence exists, the tools still win.
+    With both readers, _majority arbitrates. Returns the probs to fuse, or None to ignore them."""
     if not vprobs or (rec.get("review") and rec.get("vlm")):
         return vprobs
     facts = rec["deterministic"]["facts"]
@@ -753,7 +767,7 @@ def _vlm_gate(rec: dict, vprobs: dict | None, vctx: dict, prov: dict | None = No
     # generated or filmed among rendered ones is the case it is for (the tools read the textures of a hand-drawn
     # vector animation as photo or AI)
     survey_only = bool(rec.get("survey_look")) and not rec.get("vlm") and not rec.get("review")
-    if survey_only and vprobs.get(v, 0.0) >= 0.7 and facts.get("pulldown") in (None, "interpolated") and dp < 0.65:
+    if survey_only and vprobs.get(v, 0.0) >= 0.7 and not _hard_ai_live_evidence(d, facts, vctx, prov) and (d in AI_LIVE_AXIS or dp < 0.65):
         return vprobs
     # the tools are undecided when no label reaches 0.4 and the reader's pick trails the runner-up by a hair:
     # a lip macro with no face found scores 3D 0.35 / AI 0.27 / live 0.22 (issue #8 #22-#27), which is no call
@@ -773,10 +787,11 @@ def _vlm_gate(rec: dict, vprobs: dict | None, vctx: dict, prov: dict | None = No
         and decide(fuse(rec["deterministic"]["probs"], vprobs, facts.get("temporal_family", "dynamic")))[0] == v
     if v not in (d, ranked[1][0]) and not person and not undecided and not same_group and not agent_only:  # it must back one of the tools' two best guesses
         return None
-    # the tools' confidence only protects the AI / live axis (frame-rate evidence), not a "rendered" texture call
+    # the tools' confidence protects the AI / live axis when backed by frame-rate or provenance evidence (not pixel
+    # noise in a 30fps file), and stops a lone reader pushing a clear rendered / frozen frame onto live action / AI
     if (d in AI_LIVE_AXIS or v in AI_LIVE_AXIS) and not (person and d not in AI_LIVE_AXIS):
-        # a sharpness rhythm alone (pulldown "interpolated", no duplicate frames) is not frame-rate evidence
-        if dp >= 0.65 and dp - sp >= 0.25 and facts.get("pulldown") != "interpolated":  # tools are sure: frame-rate evidence beats "looks real / looks like a presenter"
+        hard = _hard_ai_live_evidence(d, facts, vctx, prov) if d in AI_LIVE_AXIS else d != "still_motion"
+        if dp >= 0.65 and dp - sp >= 0.25 and hard:
             return None
     if (v == "live_action" and facts.get("transcode_degraded") and not vctx.get("native30")
             and not facts.get("native_cadence") and not (agent_only and not facts.get("pulldown"))):
@@ -864,6 +879,11 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     shot_records = breakdown["shots"]
     audio = breakdown.get("audio", {})
     prov = breakdown.get("provenance", {})
+    from .probe import platform_aigc
+
+    plat_aigc = platform_aigc(breakdown.get("platform_meta"))
+    if plat_aigc:
+        prov["platform_aigc"] = plat_aigc
     template = breakdown.get("global_layers", {})
     planner = Planner()
     pack = breakdown.get("packaging")

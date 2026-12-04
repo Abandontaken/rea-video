@@ -405,15 +405,20 @@ def deterministic(f: dict, overlay: dict | None = None, text: dict | None = None
                     share=ctx.get('native30_share', 0)))
     live_hint = min(1.0, max(0.0, live_hint / 2.9))
     gen_tags0 = bool((provenance or {}).get("hints", {}).get("generator"))
+    plat_aigc = bool((provenance or {}).get("platform_aigc"))
+    if (gen_tags0 or plat_aigc) and not native_hfr and not cam_tags:
+        # Volumetric clouds, fire and film grain push spatial / temporal noise above camera thresholds on 30fps AI clips;
+        # when container or platform metadata declares AI and there is no HFR / camera tag, do not let noise zero out AI.
+        live_hint = min(live_hint, 0.45)
     degraded = bool(ctx.get("transcoded") and noise < 0.9)
     facts["transcode_degraded"] = degraded
-    if degraded and not pulldown and not gen_tags0 and ctx.get("native30") and facts["native_cadence"] and live_hint < 0.55:
+    if degraded and not pulldown and not (gen_tags0 or plat_aigc) and ctx.get("native30") and facts["native_cadence"] and live_hint < 0.55:
         # the noise is gone but the camera cadence is not: native 30fps file, and this shot has it too (a weak lean only)
         live_hint = 0.52
         ev.append(T("经过平台二次转码（{plat}），传感器噪声被压没了；但整片和这一镜都是原生 30fps、没有 24fps 源的重复帧，略偏手机实拍（生成模型也能出 30fps，插帧也不留重复帧）",
                     "Platform transcode ({plat}) has compressed the sensor noise away, but the file and this shot are native 30fps with no 24fps-source duplicate frames: a slight lean to phone footage (generators can output 30fps too, and frame interpolation leaves no duplicates)",
                     plat=join(ctx.get("platform", []))))
-    elif degraded and not pulldown and not gen_tags0 and live_hint < 0.45:
+    elif degraded and not pulldown and not (gen_tags0 or plat_aigc) and live_hint < 0.45:
         # compression erased the sensor noise: its absence no longer argues for AI
         live_hint = 0.45
         ev.append(T("经过平台二次转码（{plat}），传感器噪声被压没了：噪声类证据失效，实拍还是 AI 主要看帧率和画面内容",
@@ -425,6 +430,8 @@ def deterministic(f: dict, overlay: dict | None = None, text: dict | None = None
     gen_tags = bool((provenance or {}).get("hints", {}).get("generator"))
     if gen_tags:
         ev.append(T("容器元数据包含生成式工具/AIGC 标识：", "Container metadata carries a generative tool / AIGC label: ") + ", ".join(provenance["hints"]["generator"][:3]))
+    if plat_aigc:
+        ev.append(T("平台元数据声明内容由 AI 生成", "Platform metadata declares AI-generated content"))
 
     speech = bool((audio or {}).get("speech_likely"))
     if faces > 0.6 and family in ("dynamic", "mostly_static") and f.get("camera") in ("static", "static_with_subject_motion"):
@@ -481,7 +488,7 @@ def deterministic(f: dict, overlay: dict | None = None, text: dict | None = None
     if hints:
         # a runner-up at most: enough to show up in the probabilities, never enough to win on hints alone
         s["film_footage"] += 0.25 * photo * len(hints)
-    if gen_tags:
+    if gen_tags or plat_aigc:
         s["ai_video"] += 1.0
         s["avatar"] += 0.3
     probs = _norm(s)

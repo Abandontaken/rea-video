@@ -130,6 +130,29 @@ def parse_aigc(value: str) -> dict | None:
             "content_propagator": data.get("ContentPropagator", ""), "propagate_id": data.get("PropagateID", "")}
 
 
+def platform_aigc(meta: dict | None) -> str | None:
+    """Does post-level platform metadata (--meta) carry an explicit AI-generated declaration?
+    Accepts normalized booleans (`aigc`, `aigc_declared`, `is_aigc`) as well as Douyin / TikTok API shapes
+    (`aigc_info.aigc_label_type`, `risk_infos.content`)."""
+    if not isinstance(meta, dict):
+        return None
+    for key in ("aigc", "aigc_declared", "is_aigc"):
+        val = meta.get(key)
+        if val is True:
+            return T("平台元数据声明：内容由 AI 生成", "Platform metadata declares AI-generated content")
+        if isinstance(val, dict) and (val.get("declared") is True or str(val.get("label", "")).strip() in ("1", "2", "3")):
+            return T("平台元数据声明：内容由 AI 生成", "Platform metadata declares AI-generated content")
+    info = meta.get("aigc_info")
+    if isinstance(info, dict) and str(info.get("aigc_label_type", "")).strip() in ("1", "2"):
+        return T("平台元数据声明：内容由 AI 生成", "Platform metadata declares AI-generated content")
+    risk = meta.get("risk_infos")
+    if isinstance(risk, dict):
+        content = str(risk.get("content") or "").strip()
+        if re.search(r"AI\s*生成|AIGC", content, re.I):
+            return content
+    return None
+
+
 def _printable_strings(raw: bytes, min_len: int = 6) -> str:
     return " ".join(m.decode("ascii") for m in re.findall(rb"[\x20-\x7e]{%d,}" % min_len, raw))
 
