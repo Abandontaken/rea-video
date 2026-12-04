@@ -891,16 +891,25 @@ def build_image_tasks(b: dict, units: list[dict], intent: dict) -> list[dict]:
     return tasks
 
 
-def _apply_adapt(u: dict, adapt: list[dict]) -> None:
+def _adapt_owner(units: list[dict], at: float) -> dict | None:
+    """The one unit a timed rewrite belongs to: the unit whose span holds that second, else one starting within
+    1 ms after it (a time typed as 5.0 for a cut at 5.0005). Never two units, so a rewrite is not written twice."""
+    return (next((u for u in units if u["start"] <= at < u["end"]), None)
+            or next((u for u in units if u["start"] - 1e-3 <= at < u["end"]), None))
+
+
+def _apply_adapt(u: dict, adapt: list[dict], units: list[dict] | None = None) -> None:
     """Source actions that do not hold for the swapped-in subject (a zipped jacket cannot be pulled open like the
     source's open vest): the unit covering that second gets the rewritten action in its draft, in unit-local seconds."""
-    mine = [x for x in adapt if x.get("at") is None or u["start"] - 1e-3 <= x["at"] < u["end"]]
+    units = units or [u]
+    mine = [x for x in adapt if x.get("at") is None or _adapt_owner(units, x["at"]) is u]
     if not mine:
         return
     u["adapt"] = mine
     lines = []
     for x in mine:
-        when = T("第 {t:.1f} 秒", "At {t:.1f}s", t=x["at"] - u["start"]) if x.get("at") is not None else T("整段", "Throughout")
+        when = (T("第 {t:.1f} 秒", "At {t:.1f}s", t=max(0.0, x["at"] - u["start"])) if x.get("at") is not None
+                else T("整段", "Throughout"))
         was = T("（原片：{s}）", " (source: {s})", s=x["source"]) if x.get("source") else ""
         lines.append(T("{w}{was}：{n}", "{w}{was}: {n}", w=when, was=was, n=x["now"]))
     u["draft"] = u["draft"].rstrip() + "\n" + T("动作按新主体改写，以这里为准：", "Actions rewritten for the new subject; these win over the source: ") + semi().join(lines)
@@ -956,7 +965,7 @@ def plan_generation(b: dict, model: dict | None, intent: dict, new_scene: set[in
             units.append(build_unit(seg, len(units) + 1, strategy, spec, own, swaps, style, model,
                                     (notes or {}).get("draft"), b=b, lint_rules=(notes or {}).get("lint"), video_ref=eff_vref))
     for u in units:
-        _apply_adapt(u, intent.get("adapt") or [])
+        _apply_adapt(u, intent.get("adapt") or [], units)
     img_tasks = build_image_tasks(b, units, intent)
     return {"strategy": strategy, "video_ref": eff_vref, "spec": spec, "labels": list(labels), "units": units, "own_refs": own,
             "image_tasks": img_tasks, "discontinuous_montage": discont,
