@@ -113,6 +113,15 @@ def clean_intent(d) -> dict:
         img = s.get("image")
         img = str(Path(img).expanduser().resolve()) if isinstance(img, str) and img.strip() else None
         out["swaps"].append({"from": str(s.get("from") or "").strip(), "to": str(s.get("to") or "").strip(), "image": img})
+    if isinstance(d.get("adapt"), list):  # present, even empty = the source actions were checked against the new subject
+        out["adapt"] = []
+        for x in d["adapt"]:
+            if not isinstance(x, dict) or not str(x.get("now") or "").strip():
+                continue
+            at = x.get("at")
+            out["adapt"].append({"at": float(at) if isinstance(at, (int, float)) else None,
+                                 "source": str(x.get("source") or "").strip(), "why": str(x.get("why") or "").strip(),
+                                 "now": str(x["now"]).strip()})
     if d.get("notes"):
         out["notes"] = str(d["notes"]).strip()
     if d.get("native_dialogue"):
@@ -134,8 +143,8 @@ def save_intent(out: Path, intent: dict) -> Path:
     p = Path(out) / INTENT_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     keep_keys = ("model", "mode", "generate", "strategy", "video_ref", "image_ref", "max_images", "max_ref_video_s",
-                 "swaps", "notes", "native_dialogue")
-    keep = {k: v for k, v in intent.items() if k in keep_keys and v not in (None, "", [])}
+                 "swaps", "adapt", "notes", "native_dialogue")
+    keep = {k: v for k, v in intent.items() if k in keep_keys and (v not in (None, "", []) or k == "adapt")}
     p.write_text(yaml.safe_dump(keep, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return p
 
@@ -882,6 +891,21 @@ def build_image_tasks(b: dict, units: list[dict], intent: dict) -> list[dict]:
     return tasks
 
 
+def _apply_adapt(u: dict, adapt: list[dict]) -> None:
+    """Source actions that do not hold for the swapped-in subject (a zipped jacket cannot be pulled open like the
+    source's open vest): the unit covering that second gets the rewritten action in its draft, in unit-local seconds."""
+    mine = [x for x in adapt if x.get("at") is None or u["start"] - 1e-3 <= x["at"] < u["end"]]
+    if not mine:
+        return
+    u["adapt"] = mine
+    lines = []
+    for x in mine:
+        when = T("第 {t:.1f} 秒", "At {t:.1f}s", t=x["at"] - u["start"]) if x.get("at") is not None else T("整段", "Throughout")
+        was = T("（原片：{s}）", " (source: {s})", s=x["source"]) if x.get("source") else ""
+        lines.append(T("{w}{was}：{n}", "{w}{was}: {n}", w=when, was=was, n=x["now"]))
+    u["draft"] = u["draft"].rstrip() + "\n" + T("动作按新主体改写，以这里为准：", "Actions rewritten for the new subject; these win over the source: ") + semi().join(lines)
+
+
 def plan_generation(b: dict, model: dict | None, intent: dict, new_scene: set[int], style, skip: set[int],
                     notes: dict | None = None, hardcut_max_s: float = 10.0) -> dict:
     """Generation units and the facts they were planned on. `skip`: shots made another way (motion drive, a clip
@@ -931,6 +955,8 @@ def plan_generation(b: dict, model: dict | None, intent: dict, new_scene: set[in
         for seg in pack(run, max_s, max_shots, new_scene, new_part):
             units.append(build_unit(seg, len(units) + 1, strategy, spec, own, swaps, style, model,
                                     (notes or {}).get("draft"), b=b, lint_rules=(notes or {}).get("lint"), video_ref=eff_vref))
+    for u in units:
+        _apply_adapt(u, intent.get("adapt") or [])
     img_tasks = build_image_tasks(b, units, intent)
     return {"strategy": strategy, "video_ref": eff_vref, "spec": spec, "labels": list(labels), "units": units, "own_refs": own,
             "image_tasks": img_tasks, "discontinuous_montage": discont,
@@ -1079,6 +1105,16 @@ def checks(plan: dict, intent: dict, prompts: dict[str, str], notes: dict | None
         add("error", T("remake/intent.yaml 读不了：{e}", "remake/intent.yaml cannot be read: {e}", e=intent["error"]))
     if intent.get("generate") == "all" and not intent.get("swaps"):
         add("warn", T("整条重做，但意图里没写要换什么（swaps）", "the whole video is remade but the intent lists nothing to swap (swaps)"))
+    if intent.get("swaps") and "adapt" not in intent:
+        add("warn", T("换了主体，但还没核对原片动作对新主体是否成立（intent.yaml 的 adapt）：逐镜看原片里人碰到被换主体的动作"
+                      "（拉开 / 拉拉链 / 掀起 / 插兜 / 拿起 / 打开 / 倒出 / 咬一口），新主体的结构、状态、重量做不到或会变样的，写成 adapt 改写；都成立就写 adapt: []",
+                      "subjects are swapped but the source actions were not checked against the new subject (intent.yaml adapt): go through every "
+                      "action that touches the swapped subject (open, zip, lift, pocket, pick up, pour, bite); write the ones the new subject's "
+                      "structure, state or weight cannot do as adapt rewrites, or adapt: [] if all hold"))
+    stray = [x for x in intent.get("adapt") or [] if x.get("at") is not None and not any(u.get("adapt") and x in u["adapt"] for u in plan.get("units") or [])]
+    if stray:
+        add("warn", T("adapt 里这些秒数不在任何生成单元里，没写进提示词：{a}", "these adapt times fall in no generation unit and were not written into a prompt: {a}",
+                      a=semi().join(f"{x['at']:g}s" for x in stray)))
     for s in intent.get("swaps") or []:
         if s.get("image") and not Path(s["image"]).is_file():
             add("error", T("参考图找不到，请重新提供：{p}", "reference image missing, provide it again: {p}", p=Path(s["image"]).name))
