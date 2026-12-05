@@ -892,10 +892,9 @@ def build_image_tasks(b: dict, units: list[dict], intent: dict) -> list[dict]:
 
 
 def _adapt_owner(units: list[dict], at: float) -> dict | None:
-    """The one unit a timed rewrite belongs to: the unit whose span holds that second, else one starting within
-    1 ms after it (a time typed as 5.0 for a cut at 5.0005). Never two units, so a rewrite is not written twice."""
-    return (next((u for u in units if u["start"] <= at < u["end"]), None)
-            or next((u for u in units if u["start"] - 1e-3 <= at < u["end"]), None))
+    """The one unit a timed rewrite belongs to. A unit starting within 1 ms after that second wins over the one
+    ending there (a time typed as 5.0 means the cut at 5.0005). Never two units, so a rewrite is not written twice."""
+    return next((u for u in reversed(units) if u["start"] - 1e-3 <= at < u["end"]), None)
 
 
 def _apply_adapt(u: dict, adapt: list[dict], units: list[dict] | None = None) -> None:
