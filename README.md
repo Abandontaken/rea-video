@@ -52,6 +52,9 @@ codex plugin add rea-video@rea-video
 # Claude Code
 claude plugin marketplace add JuneYaooo/rea-video
 claude plugin install rea-video@rea-video
+
+#  Antigravity
+npx skills add JuneYaooo/rea-video -g -a antigravity -y
 ```
 
 `.agents/plugins/marketplace.json` is the agent-agnostic marketplace entry. The agent still installs the CLI the first time it runs a breakdown.
