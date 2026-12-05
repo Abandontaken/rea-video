@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .readings import shot_description, shot_overlay_text
 from . import aspects, entities, narrative, performance, playbook
-from .classify import LABEL_ZH
+from .classify import LABEL_ZH, mix_text
 from .i18n import LangDict, T, join, lang, semi, shot_ids
 from .packaging import cue_rows, layer_name, anchor_text
 from .production import report_md as production_md
@@ -253,9 +253,9 @@ def _head_md(b: dict) -> list[str]:
                 d=_mmss(src["duration"]), o=orient, ar=src["aspect_ratio"], n=s["shots"], avg=f"{float(s['avg_shot_s']):.1f}"),
           T("- 判断可靠度 {c:.0%}，依据：{by}", "- Confidence {c:.0%}, based on: {by}", c=s["confidence"], by=_readers(b))]
     if _unseen(b):
-        L.append(T("- ⚠️ **画面还没有人看过**：实拍 / AI / 3D / 代码渲染只靠像素统计，平台转码后经常整体判错。"
+        L.append(T("- ⚠️ **画面还没经过看图模型**：实拍 / AI / 3D / 代码渲染只靠像素统计，平台转码后经常整体判错。"
                    "先开 VLM 或让 agent 看图复核，再按这份报告去复刻",
-                   "- ⚠️ **Nobody has looked at the picture yet**: live action / AI / 3D / code render come from pixel statistics only and are "
+                   "- ⚠️ **No image model has looked at the picture yet**: live action / AI / 3D / code render come from pixel statistics only and are "
                    "often wrong across the board after platform transcoding. Turn on a VLM or have an agent review the shots "
                    "before remaking from this report"))
     qs = entities.open_questions(b)
@@ -369,6 +369,7 @@ def _layers_md(b: dict) -> list[str]:
         n_by[r["base"]["label_zh"]] = n_by.get(r["base"]["label_zh"], 0) + 1
     pic = join(T("{l} {n} 镜（{p}）", "{l} {n} shot{s} ({p})", l=m["label_zh"], n=n_by.get(m["label_zh"], 0),
                  s="" if n_by.get(m["label_zh"]) == 1 else "s", p=_pct(m["ratio"]))
+               + (T("，待确认", ", to confirm") if m.get("unconfirmed") else "")
                for m in s["production_mix"] if n_by.get(m["label_zh"]))
     pic_how = _picture_how(b) or s.get("production") or "—"
     rm = s.get("real_material") or {}
@@ -1350,7 +1351,7 @@ def _toc(body: str) -> str:
 def _mix_bar(b: dict) -> str:
     esc = html.escape
     return "<div class='mix'>" + "".join(
-        f"<div class='bar' style='flex:{m['ratio']};background:rgb({','.join(str(c) for c in LABEL_COLOR.get(m['label'], (80, 80, 80)))})' title='{esc(m['label_zh'])}'>{esc(m['label_zh'])} {m['ratio']:.0%}</div>"
+        f"<div class='bar' style='flex:{m['ratio']};background:rgb({','.join(str(c) for c in LABEL_COLOR.get(m['label'], (80, 80, 80)))})' title='{esc(m['label_zh'])}'>{esc(mix_text(m))}</div>"
         for m in b["summary"]["production_mix"]) + "</div>"
 
 

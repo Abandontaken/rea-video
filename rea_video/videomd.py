@@ -21,7 +21,7 @@ import yaml
 
 from .readings import shot_description
 from . import entities, narrative, performance
-from .classify import LABEL_ZH
+from .classify import LABEL_ZH, mix_text
 from .i18n import T, join
 
 FORMAT = "videomd"
@@ -339,7 +339,7 @@ def slug(stem: str) -> str:
 def _description(b: dict) -> str:
     """What the video is about first, then how it was made: an agent picks a package by this line."""
     about = _about(b)
-    made = join(f"{m['label_zh']} {m['ratio']:.0%}" for m in b["summary"]["production_mix"])
+    made = join(mix_text(m) for m in b["summary"]["production_mix"])
     made = T("制作方式（推断）：{m}", "Made with (inferred): {m}", m=made)
     return _one_line(f"{about} {made}" if about else made, 1000)
 
@@ -466,7 +466,7 @@ def _overview(b: dict, files: list[tuple[str, str, str, int]]) -> str:
         L.append(T("**叙事线**：", "**Narrative**: ") + " → ".join(
             f"#{st['shots'][0]:02d}" + (f"-{st['shots'][-1]:02d}" if len(st["shots"]) > 1 else "") + f" {st['role_zh'] or _one_line((st['points'] or ['?'])[0], 16)}"
             for st in steps))
-    L.append(T("**制作方式**（推断，按时长）：", "**Made with** (inferred, by duration): ") + join(f"{m['label_zh']} {m['ratio']:.0%}" for m in s["production_mix"]))
+    L.append(T("**制作方式**（推断，按时长）：", "**Made with** (inferred, by duration): ") + join(mix_text(m) for m in s["production_mix"]))
     if s.get("production"):
         L.append(T("**复刻**：{p}", "**Remake**: {p}", p=s["production"]))
     rm = s.get("real_material") or {}

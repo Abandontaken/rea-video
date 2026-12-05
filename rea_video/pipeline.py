@@ -598,7 +598,8 @@ def _ai_or_live_doubt(label: str, facts: dict, prov: dict, vctx: dict, seen_live
                  "{l} or film / TV footage, to confirm: {h}; a clip cut from a film or series cannot be told from {l} by pixels, needs an image reader "
                  "(recognisable actors or series, a channel logo, the scale of extras and sets)",
                  l=LABEL_ZH[label], h=join(FILM_HINT_ZH[k] for k in hints))
-    if label == "ai_video" and facts.get("pulldown") in PULLDOWN_24 and not (prov.get("hints") or {}).get("generator"):
+    has_aigc = bool((prov.get("hints") or {}).get("generator") or prov.get("platform_aigc"))
+    if label == "ai_video" and facts.get("pulldown") in PULLDOWN_24 and not has_aigc:
         # a cinema / mirrorless camera shooting 24p and exported at 30 fps leaves the same cadence as a generator:
         # measured on a phone clip converted 30 -> 24 -> 30, the tools call it AI at 89%
         if seen_live >= 0.5:
@@ -607,7 +608,7 @@ def _ai_or_live_doubt(label: str, facts: dict, prov: dict, vctx: dict, seen_live
         if not seen:
             return T("AI 还是 24p 相机实拍 / 影视片段待确认：只有帧率证据（24fps 源，电影和电视剧也是这个帧率）、没有 AIGC 标识，需要看图确认",
                      "AI, 24p camera footage or film / TV footage, to confirm: only frame-rate evidence (a 24fps source, which films and TV share) and no AIGC label, needs an image reader")
-    if label == "ai_video" and facts.get("pulldown") == "interpolated" and not (prov.get("hints") or {}).get("generator"):
+    if label == "ai_video" and facts.get("pulldown") == "interpolated" and not has_aigc:
         # a sharpness rhythm with no duplicate frames: a re-encode whose platform tags were stripped leaves the same rhythm
         if seen_live >= 0.5:
             return T("AI 还是实拍待确认：只有清晰度节奏、没有重复帧（重新压缩也会留下），看图的一方认为是实拍，又没有 AIGC 标识",
@@ -616,7 +617,7 @@ def _ai_or_live_doubt(label: str, facts: dict, prov: dict, vctx: dict, seen_live
                  "AI or live action, to confirm: only a sharpness rhythm, no duplicate frames (re-encodes leave it too) and no AIGC label, needs an image reader")
     fps = vctx.get("fps") or 0
     if (label == "ai_video" and not seen and not facts.get("pulldown") and not facts.get("transcode_degraded")
-            and not (prov.get("hints") or {}).get("generator") and not 23.5 <= fps <= 25.5):
+            and not has_aigc and not 23.5 <= fps <= 25.5):
         # a 30/60 fps file with no frame-rate marks and no label (a native 24/25 fps file is itself a generator's rate):
         # the AI call rests on the picture being clean (little sensor noise). Platform
         # re-encodes (X, YouTube, Bilibili ... downloads, and any file whose platform tags were stripped) wipe the noise too
@@ -636,6 +637,17 @@ def _ai_or_live_doubt(label: str, facts: dict, prov: dict, vctx: dict, seen_live
                  "Live action / stop motion or AI, to confirm: no AIGC label; 24fps-source marks appear in AI video, stop motion and cinema-camera footage alike")
     return T("实拍还是 AI 待确认：画面源自 24fps 素材且没有 AIGC 标识，不是手机原生 30fps 的特征",
              "Live action or AI, to confirm: the picture comes from 24fps material with no AIGC label, not the signature of native 30fps phone footage")
+
+
+def _unseen_doubt(label: str, prov: dict) -> str | None:
+    """AI vs live action with no image reader at all. Frame rate, noise and container tags can all be changed after the
+    fact (frame interpolation, re-encodes, exporting on a phone), so only an AIGC label settles it without looking."""
+    aigc = prov.get("aigc")
+    if label not in AI_LIVE_AXIS or (isinstance(aigc, dict) and aigc.get("label") in ("1", "2", "3")):
+        return None
+    return T("实拍还是 AI 待看图确认：还没有看图模型（VLM 或能看图的 agent）看过画面，帧率、噪声和设备信息都能被插帧、转码、手机导出改掉",
+             "Live action or AI, to confirm by an image model: no VLM or image-reading agent has looked at the frames yet, and frame rate, noise and device tags "
+             "can all be changed by frame interpolation, re-encodes or a phone export")
 
 
 def _user_real(material: dict, real: bool) -> None:
@@ -714,12 +726,25 @@ def _label_at(shots: list[dict], t: float) -> str | None:
     return (r.get("base") or {}).get("label") if r else None
 
 
+def _hard_ai_live_evidence(d: str, facts: dict, vctx: dict, prov: dict | None) -> bool:
+    """Does a confident AI / live-action call rest on frame-rate or container-provenance evidence rather than pixel
+    noise alone? 30fps without duplicates and high spatial / temporal noise occur in 30fps generators (Grok, Kling,
+    Seedance ...) and volumetric clouds / grain, so `live_action` only locks out an image reader when backed by native
+    high frame rate (>=48fps) or capture-device tags; `ai_video` / `avatar` locks unless its only cue is sharpness rhythm."""
+    if d == "live_action":
+        hints = (prov or {}).get("hints") or {}
+        return bool(facts.get("native_hfr") or hints.get("camera"))
+    if d in ("ai_video", "avatar"):
+        return facts.get("pulldown") != "interpolated" and not bool((prov or {}).get("platform_aigc") and not ((prov or {}).get("hints") or {}).get("generator"))
+    return False
+
+
 def _vlm_gate(rec: dict, vprobs: dict | None, vctx: dict, prov: dict | None = None) -> dict | None:
     """When only one image reader answered (the VLM, or an agent review, not both), let it decide only where
     image readers have proved reliable. Measured on eval/articles + holdout + holdout2: they fix 3D vs
-    code-render vs screen-capture confusions, but on the AI / live-action / avatar axis they are confidently
-    wrong, where the tools have frame-rate and container evidence. With both readers, _majority arbitrates.
-    Returns the probs to fuse, or None to ignore them."""
+    code-render vs screen-capture confusions, and decide 30fps AI vs filmed footage when neither frame-rate
+    nor container tags settle it; where hard frame-rate or provenance evidence exists, the tools still win.
+    With both readers, _majority arbitrates. Returns the probs to fuse, or None to ignore them."""
     if not vprobs or (rec.get("review") and rec.get("vlm")):
         return vprobs
     facts = rec["deterministic"]["facts"]
@@ -742,7 +767,7 @@ def _vlm_gate(rec: dict, vprobs: dict | None, vctx: dict, prov: dict | None = No
     # generated or filmed among rendered ones is the case it is for (the tools read the textures of a hand-drawn
     # vector animation as photo or AI)
     survey_only = bool(rec.get("survey_look")) and not rec.get("vlm") and not rec.get("review")
-    if survey_only and vprobs.get(v, 0.0) >= 0.7 and facts.get("pulldown") in (None, "interpolated") and dp < 0.65:
+    if survey_only and vprobs.get(v, 0.0) >= 0.7 and not _hard_ai_live_evidence(d, facts, vctx, prov) and (d in AI_LIVE_AXIS or dp < 0.65):
         return vprobs
     # the tools are undecided when no label reaches 0.4 and the reader's pick trails the runner-up by a hair:
     # a lip macro with no face found scores 3D 0.35 / AI 0.27 / live 0.22 (issue #8 #22-#27), which is no call
@@ -762,10 +787,11 @@ def _vlm_gate(rec: dict, vprobs: dict | None, vctx: dict, prov: dict | None = No
         and decide(fuse(rec["deterministic"]["probs"], vprobs, facts.get("temporal_family", "dynamic")))[0] == v
     if v not in (d, ranked[1][0]) and not person and not undecided and not same_group and not agent_only:  # it must back one of the tools' two best guesses
         return None
-    # the tools' confidence only protects the AI / live axis (frame-rate evidence), not a "rendered" texture call
+    # the tools' confidence protects the AI / live axis when backed by frame-rate or provenance evidence (not pixel
+    # noise in a 30fps file), and stops a lone reader pushing a clear rendered / frozen frame onto live action / AI
     if (d in AI_LIVE_AXIS or v in AI_LIVE_AXIS) and not (person and d not in AI_LIVE_AXIS):
-        # a sharpness rhythm alone (pulldown "interpolated", no duplicate frames) is not frame-rate evidence
-        if dp >= 0.65 and dp - sp >= 0.25 and facts.get("pulldown") != "interpolated":  # tools are sure: frame-rate evidence beats "looks real / looks like a presenter"
+        hard = _hard_ai_live_evidence(d, facts, vctx, prov) if d in AI_LIVE_AXIS else d != "still_motion"
+        if dp >= 0.65 and dp - sp >= 0.25 and hard:
             return None
     if (v == "live_action" and facts.get("transcode_degraded") and not vctx.get("native30")
             and not facts.get("native_cadence") and not (agent_only and not facts.get("pulldown"))):
@@ -853,6 +879,11 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     shot_records = breakdown["shots"]
     audio = breakdown.get("audio", {})
     prov = breakdown.get("provenance", {})
+    from .probe import platform_aigc
+
+    plat_aigc = platform_aigc(breakdown.get("platform_meta"))
+    if plat_aigc:
+        prov["platform_aigc"] = plat_aigc
     template = breakdown.get("global_layers", {})
     planner = Planner()
     pack = breakdown.get("packaging")
@@ -941,6 +972,11 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
             and not (vt and group_of(_top_group_label(vt)) != group_of(label))
         doubt = None if decided == "user" or confirmed else _ai_or_live_doubt(label, rec["deterministic"]["facts"], prov, vctx, seen_live,
                                                                                seen=bool(seen.get("label_probs")))
+        if not doubt and decided != "user" and not confirmed:
+            # an image reader against the tools on "generated or filmed" stays a question, not a footnote under a sure label
+            doubt = rec["base"].get("disputed") if label in AI_LIVE_AXIS else None
+            if not doubt and not seen.get("label_probs"):
+                doubt = _unseen_doubt(label, prov)
         if not doubt and decided != "user" and label in UNMEASURED and not (rec.get("vlm") and rec.get("review")):
             doubt = (T("{l}只有一方看图判断（工具测不出这一类）：", "{l} rests on a single image reader (the tools cannot measure this class): ", l=LABEL_ZH[label]) +
                      (T("定格动画和 AI 视频、实拍容易混", "stop motion is easily confused with AI video and live action") if label == "stop_motion"
@@ -986,10 +1022,10 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
                                            seen or None, moving=fam != "frozen")
         if user.get("real_material") is not None:
             _user_real(rec["material"], bool(user["real_material"]))
-        elif label == "live_action" and not seen and rec["base"]["confidence"] < 0.6:
-            # pixels alone cannot tell the author's own footage from a cut-in film / drama clip: say so instead of
-            # promising "the user's material" (still counted as real material, only the wording changes)
-            note = T("（自己拍的还是影视片段，看图确认）", " (own footage or a film / drama clip, confirm by looking)")
+        elif label == "live_action" and not seen:
+            # pixels alone cannot tell filmed from generated, nor the author's own footage from a cut-in film / drama clip:
+            # say so instead of promising "the user's material" (still counted as real material, only the wording changes)
+            note = T("（是不是实拍、自己拍的还是影视片段，都要看图确认）", " (whether it is filmed at all, and own footage or a film / drama clip, confirm by looking)")
             rec["material"]["origin_zh"] += note
             for it in rec["material"]["items"]:
                 if it["kind"] == "real_footage" and it["region"] == "full":
@@ -1027,7 +1063,14 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
         return bool(op) and (op.get("label_probs") or {}).get(r["base"]["label"], 0.0) >= 0.6
 
     eyed = sum(r["duration"] for r in shot_records if r["base"].get("uncertain") and _eye_agrees(r))
-    doubtful = sum(r["duration"] for r in shot_records if r["base"].get("uncertain") and not _eye_agrees(r))
+    for r in shot_records:
+        if r["base"].get("uncertain") and not _eye_agrees(r):
+            r["base"]["unconfirmed"] = True  # no image reader backs this label yet: renderers and the sound read skip it
+    doubtful = sum(r["duration"] for r in shot_records if r["base"].get("unconfirmed"))
+    unconf: dict[str, float] = {}
+    for r in shot_records:
+        if r["base"].get("unconfirmed"):
+            unconf[r["base"]["label"]] = unconf.get(r["base"]["label"], 0.0) + r["duration"]
     if doubtful / total > 0.5:  # most of the split is unproven: lead with that instead of a share nobody can stand behind
         sure: dict[str, float] = {}
         for r in shot_records:
@@ -1039,9 +1082,9 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     unsure = sum(r["duration"] for r in shot_records if r["base"]["label"] in ("ai_video", "live_action")
                  and r["base"]["confidence"] < 0.65
                  and (r.get("deterministic") or {}).get("facts", {}).get("transcode_degraded"))
-    if unsure / total > 0.3 and not any(visual_opinion(r) for r in shot_records):
-        verdict += T("（其中 {r:.0%} 时长实拍还是 AI 待确认：平台转码抹掉了噪声证据，需开 VLM 或人工看画面）",
-                     " ({r:.0%} of the duration is live action or AI, to confirm: the platform transcode erased the noise evidence, needs a VLM pass or a human look at the frames)",
+    if unsure / total > 0.3 and doubtful / total <= 0.5 and not any(visual_opinion(r) for r in shot_records):
+        verdict += T("（其中 {r:.0%} 时长实拍还是 AI 待确认：平台转码抹掉了噪声证据，需开 VLM 或让 agent 看图复核）",
+                     " ({r:.0%} of the duration is live action or AI, to confirm: the platform transcode erased the noise evidence, needs a VLM pass or an agent review of the frames)",
                      r=unsure / total)
     if (vctx.get("film_hint_share") or 0) > 0.3 and not any(r["base"]["label"] == "film_footage" for r in shot_records):
         verdict += T("（其中 {r:.0%} 时长有影视片段线索（黑边版式），可能是影视解说或混剪，需看图确认）",
@@ -1084,7 +1127,8 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
         verdict += semi() + T("剪辑卡在音乐节拍上", "cuts land on the music beat")
     summary = {
         "duration": breakdown["source"]["duration"], "shots": len(shot_records), "verdict": verdict,
-        "production_mix": [{"label": k, "label_zh": LABEL_ZH[k], "seconds": round(v, 2), "ratio": round(v / total, 4)} for k, v in mix_sorted],
+        "production_mix": [{"label": k, "label_zh": LABEL_ZH[k], "seconds": round(v, 2), "ratio": round(v / total, 4),
+                            **({"unconfirmed": round(unconf[k] / total, 4)} if unconf.get(k) else {})} for k, v in mix_sorted],
         "overlay_kinds": overlay_kinds, "confidence": round(conf, 3),
         "transitions": {t: sum(1 for r in shot_records if r["transition_in"] == t) for t in sorted({r["transition_in"] for r in shot_records})},
         "avg_shot_s": round(total / max(1, len(shot_records)), 2),

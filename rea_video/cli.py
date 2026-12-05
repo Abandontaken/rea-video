@@ -104,9 +104,14 @@ def cmd_decompose(args) -> int:
                   workers=args.workers, engine=args.engine or pref("engine"), platform_meta=meta, stems=stems,
                   packaging=not args.no_packaging, lang=lang, asr=not args.no_asr, max_shots_vlm=max(1, args.max_vlm_shots),
                   speakers=not args.no_speakers, survey=not args.no_survey, moments=not args.no_moments)
-    print(json.dumps({"out": str(out), "verdict": b["summary"]["verdict"], "shots": b["summary"]["shots"],
-                      "confidence": b["summary"]["confidence"], "vlm": b["summary"]["vlm"],
-                      "report": str(out / "report.html")}, ensure_ascii=False, indent=2))
+    res = {"out": str(out), "verdict": b["summary"]["verdict"], "shots": b["summary"]["shots"],
+           "confidence": b["summary"]["confidence"], "vlm": b["summary"]["vlm"], "report": str(out / "report.html")}
+    unseen = [s["id"] for s in b["shots"] if (s.get("base") or {}).get("uncertain") and not (s.get("vlm") or s.get("review"))]
+    if unseen:
+        res["next"] = U(f"{len(unseen)} 个镜头还没经过看图模型，结论待确认：能看图的 agent 先跑 rea-video review {out} 看图、apply-review 并入，再回答是不是 AI；看不了图就配 VLM 后加 --vlm 重跑",
+                        f"{len(unseen)} shots have not been through an image model yet and stay unconfirmed: an agent that can see images runs rea-video review {out}, "
+                        "looks at the frames and runs apply-review before answering whether it is AI; an agent that cannot should configure a VLM and rerun with --vlm")
+    print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -978,7 +983,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--workers", type=int, default=3)
     d.add_argument("--max-vlm-shots", type=int, default=60, help="最多发给 VLM 的调用数（默认 60；镜头更多时优先看最拿不准的，其余只靠确定性取证）")
     d.add_argument("--engine", help="复刻方案按哪个视频模型规划（rea-video models 列出的 id；默认 prefs 里的 engine，否则 minimax-h3）")
-    d.add_argument("--meta", help='平台元数据 JSON，例如 {"music": {"title": "xx", "author": "yy", "is_original": false, "popular": true}}')
+    d.add_argument("--meta", help='平台元数据 JSON，例如 {"aigc": true, "music": {"title": "xx", "author": "yy", "is_original": false, "popular": true}}')
     d.add_argument("--no-asr", action="store_true", help="不做本地语音识别（装了 rea-video[asr] 才会做：在人声干声上识别台词和时间，首次使用下载约 160 MB 模型）")
     d.add_argument("--asr-lang", choices=ASR_LANGS, help="台词的语言：auto（默认，SenseVoice 自动识别中/英/日/韩/粤）、bn 孟加拉语（换用孟加拉语识别模型，首次使用自动下载约 90 MB）；也可用 prefs asr_lang 设成默认")
     d.add_argument("--no-speakers", action="store_true", help="不区分说话人（装了 rea-video[asr] 才会做：在人声干声上分出谁在什么时候说话，多人时每人输出一条 stems/voice_S1.wav；首次使用下载约 35 MB 模型）")

@@ -121,6 +121,9 @@ def _priority(rec: dict, ctx: dict) -> tuple[str, list[str]]:
         why.append(T("只有 24fps 源的帧率证据：AI 和 24p 相机实拍都会这样，看画面定", "the only frame-rate evidence is a 24 fps source, which fits both AI and a 24p camera: decide from the picture"))
     if facts.get("transcode_degraded") and label in ("ai_video", "live_action"):
         why.append(T("平台转码，实拍/AI 待确认", "platform transcode: live action vs AI to confirm"))
+    unc = (rec.get("base") or {}).get("uncertain")
+    if unc and not why:
+        why.append(unc)
     return ("high" if why else "normal"), why
 
 
