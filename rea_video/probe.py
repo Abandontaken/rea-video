@@ -130,6 +130,16 @@ def parse_aigc(value: str) -> dict | None:
             "content_propagator": data.get("ContentPropagator", ""), "propagate_id": data.get("PropagateID", "")}
 
 
+def _meta_flag_is_true(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value == 1
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes")
+    return False
+
+
 def platform_aigc(meta: dict | None) -> str | None:
     """Does post-level platform metadata (--meta) carry an explicit AI-generated declaration?
     Accepts normalized booleans (`aigc`, `aigc_declared`, `is_aigc`) as well as Douyin / TikTok API shapes
@@ -138,7 +148,7 @@ def platform_aigc(meta: dict | None) -> str | None:
         return None
     for key in ("aigc", "aigc_declared", "is_aigc"):
         val = meta.get(key)
-        if val is True:
+        if _meta_flag_is_true(val):
             return T("平台元数据声明：内容由 AI 生成", "Platform metadata declares AI-generated content")
         if isinstance(val, dict) and (val.get("declared") is True or str(val.get("label", "")).strip() in ("1", "2", "3")):
             return T("平台元数据声明：内容由 AI 生成", "Platform metadata declares AI-generated content")
