@@ -34,7 +34,7 @@
 
 ## 快速开始
 
-rea-video 是给 AI agent 用的。打开 Claude Code、Codex 这类能跑命令的 agent，直接说：
+rea-video 是给 AI agent 用的。打开 Claude Code、Codex、豆包电脑版（工作模式）这类能跑命令的 agent，直接说：
 
 ```text
 安装 https://github.com/JuneYaooo/rea-video ，然后拆解这条视频：/path/to/video.mp4
@@ -153,6 +153,8 @@ rea-video 拆完，交给 [capsule-cinema](https://github.com/JuneYaooo/capsule-
 
 也可以用 [ChatCut](https://chatcut.io/r/github-e4rd) 来复刻：不用自己配模型，生成的镜头直接进时间线，可以接着剪。<sub>赞助商</sub>
 
+也可以在[豆包电脑版](https://www.doubao.com/download/desktop?ug_apk_token=2NKHb)的工作模式里复刻：里面带 Seedance 视频生成和 Seedream 图片生成，不用另外配模型。<sub>赞助商</sub>
+
 ## 赞助商
 
 rea-video 免费开源，赞助商的支持让它能持续维护。
@@ -164,6 +166,11 @@ rea-video 免费开源，赞助商的支持让它能持续维护。
 </picture></a></td>
 <td><b><a href="https://chatcut.io/r/github-e4rd">ChatCut</a></b> 是在 Claude Code 和 Codex 里用的 AI 视频剪辑工具，能生成镜头、上时间线、加字幕配乐并导出成片。<br>
 <a href="https://chatcut.io/r/github-e4rd">免费试用 ChatCut</a></td>
+</tr><tr>
+<td align="center" width="200"><a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb"><img src="../docs/brand/doubao-logo.png" height="56" alt="豆包"></a></td>
+<td><b><a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb">豆包</a></b> 是字节跳动的 AI 助手。电脑版的工作模式能装 skill、在你的电脑上跑任务，里面带 Seedance 视频生成和 Seedream 图片生成，拆完一条视频可以接着写脚本、出分镜、生成镜头，不用另外配模型。<br>
+rea-video 用户福利：新用户免费领 30 天会员，签到送 8,800 额度。<br>
+<a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb">下载豆包电脑版</a></td>
 </tr></table>
 
 <sub>赞助内容 · <a href="https://reavideo.ai/zh/contact/">成为赞助商</a></sub>
