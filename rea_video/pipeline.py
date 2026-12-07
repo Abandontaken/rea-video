@@ -217,10 +217,18 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 timeline = load_timeline(out, video, info)
             except Exception as exc:  # noqa: BLE001  the cut detector's shots still stand
                 LOG.warning("survey with the VLM failed: %s", str(exc)[:160])
+    cut_check: dict = {}
     if timeline is not None:
         from .shots import shots_from_cuts
+        from .vlm import make_video_reader
 
-        shots = shots_from_cuts(track, shots, timeline["cuts"])
+        cuts = timeline["cuts"]
+        watcher = make_video_reader(out / "vlm_cache") if use_vlm else None
+        if watcher is not None:
+            from . import camera
+
+            cuts, cut_check = camera.check_cuts(watcher, video, cuts, info.duration, out)
+        shots = shots_from_cuts(track, shots, cuts)
         LOG.info("survey: %d shots after the overview and closer looks", len(shots))
     keyframes = (timeline or {}).get("keyframes") or {}
     marks = [s.t(b) for s in shots for b in s.beats]
@@ -462,6 +470,13 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                     whole = normalize_whole(raw_whole)
                 except Exception as exc:
                     vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
+            from .vlm import make_video_reader
+
+            watcher = make_video_reader(out / "vlm_cache")
+            if watcher is not None:
+                from . import camera
+
+                vlm_info["camera"] = {**camera.read_paths(watcher, video, shot_records, out), "cut_check": cut_check}
             asked = [r for u in units for r in u]
             ok_shots = sum(1 for r in asked if r.get("vlm"))
             vlm_info.update(ok_shots=ok_shots, asked_shots=len(asked), total_shots=len(shot_records), calls=len(units), whole_ok=whole is not None)

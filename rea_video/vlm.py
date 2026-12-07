@@ -657,30 +657,6 @@ def prompt_lang_note() -> str:
     return ""
 
 
-class SplitReader:
-    """Pictures to one reader, anything with a clip to another that really watches video.
-
-    REA_VLM_VIDEO_READER=agy|gemini: a gateway that takes a clip without error may still hand the model a still,
-    so moves and actions come back as "fixed"; the video reader is one that opens the clip itself."""
-
-    media = "both"
-
-    def __init__(self, images, video):
-        self.images, self.video = images, video
-        self.hears_sound = getattr(video, "hears_sound", True)
-
-    @property
-    def gave_up(self) -> bool:
-        return bool(getattr(self.images, "gave_up", False))
-
-    def describe(self) -> str:
-        return f"{self.images.describe()}; video: {self.video.describe()}"
-
-    def ask_json(self, prompt: str, media: list[tuple[Path, str]], max_tokens: int = 4096) -> dict:
-        reader = self.video if any(mime.startswith("video/") for _, mime in media) else self.images
-        return reader.ask_json(prompt, media, max_tokens=max_tokens)
-
-
 def _video_reader(cache_dir: Path | None):
     """The reader REA_VLM_VIDEO_READER names, or None when unset."""
     from . import gemini
@@ -699,16 +675,19 @@ def _video_reader(cache_dir: Path | None):
     raise ValueError(f"REA_VLM_VIDEO_READER must be agy or gemini, got {name!r}")
 
 
+def make_video_reader(cache_dir: Path | None = None):
+    """A reader that really watches a clip (REA_VLM_VIDEO_READER=agy|gemini), or None.
+
+    A gateway can take a clip without error and still hand its model a still; this one is asked what only
+    moving pictures show (the camera's path, see camera.py)."""
+    return _video_reader(cache_dir)
+
+
 def make_client(cache_dir: Path | None = None):
-    """The configured image / video reader: the REA_VLM_* endpoint when set, else Gemini's own API, else None.
-    REA_VLM_VIDEO_READER sends what carries a clip to a reader that watches it (see SplitReader)."""
+    """The configured image / video reader: the REA_VLM_* endpoint when set, else Gemini's own API, else None."""
     from . import gemini
 
     cfg = VLMConfig.from_env()
-    video = _video_reader(cache_dir)
     if cfg is not None:
-        client = VLMClient(cfg, cache_dir)
-        return SplitReader(client, video) if video is not None else client
-    if video is not None:
-        return video
+        return VLMClient(cfg, cache_dir)
     return gemini.GeminiClient() if gemini.configured() else None
