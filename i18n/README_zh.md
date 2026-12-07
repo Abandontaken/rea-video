@@ -167,7 +167,7 @@ rea-video 免费开源，赞助商的支持让它能持续维护。
 <td><b><a href="https://chatcut.io/r/github-e4rd">ChatCut</a></b> 是在 Claude Code 和 Codex 里用的 AI 视频剪辑工具，能生成镜头、上时间线、加字幕配乐并导出成片。<br>
 <a href="https://chatcut.io/r/github-e4rd">免费试用 ChatCut</a></td>
 </tr><tr>
-<td align="center" width="200"><a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb"><img src="../docs/brand/doubao-logo.png" height="56" alt="豆包"></a></td>
+<td align="center" width="200"><a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb"><img src="../docs/brand/doubao-logo.png" height="80" alt="豆包"></a></td>
 <td><b><a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb">豆包</a></b> 是字节跳动的 AI 助手。电脑版的工作模式能装 skill、在你的电脑上跑任务，里面带 Seedance 视频生成和 Seedream 图片生成，拆完一条视频可以接着写脚本、出分镜、生成镜头，不用另外配模型。<br>
 新用户免费领 30 天会员，签到送 8,800 额度。<br>
 <a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb">下载豆包电脑版</a></td>
