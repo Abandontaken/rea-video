@@ -453,7 +453,9 @@ def take_results(raw: dict, n: int) -> list[dict]:
 
 
 WHOLE_PROMPT = """你是短视频拆解专家。完整观看并**仔细收听**这条视频，拆解它的结构、文案、声音与整体制作方式。
-声音要拆到可以复刻：旁白是真人还是 TTS、音色；背景音乐的风格/情绪/节奏/是否 AI 生成或知名歌曲；
+声音要拆到可以复刻：旁白是真人还是 TTS、音色；人声从哪来：画面里的人开口说、口型对得上、带着现场的空间感和环境声，是拍的时候同期录的（on_camera）；
+画面里看不到说话的人、或人在画面里但嘴没在动 / 口型对不上，是后期另配的旁白或口播（voice_over）；两种都有写 both；没人说话写 none。每句台词也标 on_screen：说这句时画面里能看到这个人开口说。
+背景音乐的风格/情绪/节奏/是否 AI 生成或知名歌曲；
 判断音乐来源时结合视频形式：AI 音乐 MV（整片一首歌、歌词唱的就是画面内容）大概率是 AI 生成的歌；普通视频的垫底配乐大概率是现成曲库；
 能认出歌名就写出来；lyrics_match_content 表示歌词是否在唱这条视频的具体内容/角色/商品。
 每一个音效出现的时间点、类型，以及它对应画面上的什么事件。
@@ -471,8 +473,8 @@ WHOLE_PROMPT = """你是短视频拆解专家。完整观看并**仔细收听**�
   "hook": "开头 3 秒如何抓人",
   "highlights": ["这条视频能火 / 能卖货的关键做法，2–4 条，每条写手法 + 在哪一秒 + 为什么有效，不写空话"],
   "segments": [{{"start": 0.0, "end": 3.0, "role": "<<NARRATIVE_ENUM>>", "beat": "这一段在讲什么（一句话，换个题材也能照着写的那种）", "copy": "这一段的旁白/字幕文案", "audio": "人声/音乐/音效"}}],
-  "narration": {{"type": "tts|human|none|mixed", "voice": "性别/年龄感/音色", "style": "语速、情绪、口癖", "language": "zh|en|...",
-                 "lines": [{{"start": 0.0, "end": 2.0, "speaker": "角色编号或 旁白", "text": "台词/旁白原文",
+  "narration": {{"type": "tts|human|none|mixed", "source": "on_camera|voice_over|both|none", "voice": "性别/年龄感/音色", "style": "语速、情绪、口癖", "language": "zh|en|...",
+                 "lines": [{{"start": 0.0, "end": 2.0, "speaker": "角色编号或 旁白", "on_screen": true, "text": "台词/旁白原文（逐句写全，不要省略号）",
                             "delivery": "这句的语气、语速、音量、停顿（压低声音 / 带笑 / 急促 / 叹气）；和上一句一样就留空"}}]}},
   "music": {{"present": true, "segments": [{{"start": 0.0, "end": 10.0}}], "style": "风格", "genre": "流派", "mood": "情绪",
             "instruments": ["主要乐器"], "bpm_estimate": 0, "has_vocals": false,
