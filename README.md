@@ -53,7 +53,7 @@ codex plugin add rea-video@rea-video
 claude plugin marketplace add JuneYaooo/rea-video
 claude plugin install rea-video@rea-video
 
-#  Antigravity
+# Antigravity
 npx skills add JuneYaooo/rea-video -g -a antigravity -y
 ```
 
