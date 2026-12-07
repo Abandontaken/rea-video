@@ -84,7 +84,8 @@ def whole_sheets(shot_records: list[dict], out: Path, limit: int = WHOLE_MAX_SHE
 
 
 def ask_whole(client, video: Path, duration: float, shot_records: list[dict], out: Path) -> tuple[dict, str]:
-    """The whole-video VLM pass: (raw answer, what it was given: "clip" / "frames" / "frames_fallback").
+    """The whole-video VLM pass: (raw answer, what it was given: "clip" / "clip_silent" (watched, not heard) / "frames" /
+    "frames_fallback").
 
     A reader that takes video (Gemini, REA_VLM_MEDIA=both or video) watches a low-res copy of the whole video with its
     sound. An image-only reader (REA_VLM_MEDIA=frames) gets each shot's frame sheet in order instead, and is told so:
@@ -116,7 +117,15 @@ def ask_whole(client, video: Path, duration: float, shot_records: list[dict], ou
         return with_sheets(), "frames"
     try:
         low = cut_clip(video, 0, duration, out / "clips" / "whole_480p.mp4", width=480, audio=True, crf=30)
-        return client.ask_json(prompt + prompt_lang_note(), [(low, "video/mp4")], max_tokens=budget), "clip"
+        raw = client.ask_json(prompt + prompt_lang_note(), [(low, "video/mp4")], max_tokens=budget)
+        if isinstance(raw, dict) and not getattr(client, "hears_sound", True):
+            # watched without its sound: keep the measured audio, not a guess from the pictures
+            raw = {k: v for k, v in raw.items() if k not in WHOLE_SOUND_KEYS}
+            if isinstance(raw.get("segments"), list):
+                raw["segments"] = [{k: v for k, v in s.items() if k != "audio"} if isinstance(s, dict) else s
+                                   for s in raw["segments"]]
+            return raw, "clip_silent"
+        return raw, "clip"
     except Exception as exc:  # noqa: BLE001
         if client.media != "both":
             raise
@@ -403,7 +412,8 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 prompt = SHOT_PROMPT.format(hints=shot_hints(lead["features"], lead["deterministic"]["facts"], dl, dp))
                 if len(unit) > 1:
                     prompt += TAKE_NOTE.format(n=len(unit), cuts=", ".join(f"{r['start'] - first['start']:.2f}" for r in unit[1:]))
-                spoken = speaks_in(audio, first["start"], first["start"] + min(span, 12.0))
+                # a reader that watches without sound is not told to judge the voice it cannot hear
+                spoken = getattr(client, "hears_sound", True) and speaks_in(audio, first["start"], first["start"] + min(span, 12.0))
                 if client.media in ("both", "video"):
                     prompt += SOUND_NOTE if spoken else SILENT_NOTE
                 prompt += prompt_lang_note()
