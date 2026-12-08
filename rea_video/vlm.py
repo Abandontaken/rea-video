@@ -1,6 +1,7 @@
 """Image / video readers: Gemini through its own API (gemini.py), or a multimodal model's OpenAI-compatible endpoint.
 
 Config:
+  REA_VLM_READER = agy | claude  (an agent CLI on this machine reads every picture itself; used before anything below)
   GEMINI_API_KEY (or GOOGLE_API_KEY), model REA_GEMINI_MODEL
   REA_VLM_BASE_URL / REA_VLM_API_KEY / REA_VLM_MODEL   (a model's own endpoint; used when set)
 REA_VLM_MODEL may be a comma-separated fallback list.
@@ -670,11 +671,16 @@ def _video_reader(cache_dir: Path | None):
         from .agy import AgyClient
 
         return AgyClient(cache_dir)
+    if name == "claude":
+        # Claude reads a clip as frames in time order (claude_reader.py).
+        from .claude_reader import ClaudeClient
+
+        return ClaudeClient(cache_dir)
     if name == "gemini":
         if not gemini.configured():
             raise ValueError("REA_VLM_VIDEO_READER=gemini needs GEMINI_API_KEY (or GOOGLE_API_KEY)")
         return gemini.GeminiClient()
-    raise ValueError(f"REA_VLM_VIDEO_READER must be agy or gemini, got {name!r}")
+    raise ValueError(f"REA_VLM_VIDEO_READER must be agy, claude or gemini, got {name!r}")
 
 
 def make_video_reader(cache_dir: Path | None = None):
@@ -686,9 +692,21 @@ def make_video_reader(cache_dir: Path | None = None):
 
 
 def make_client(cache_dir: Path | None = None):
-    """The configured image / video reader: the REA_VLM_* endpoint when set, else Gemini's own API, else None."""
+    """The configured image / video reader: an agent CLI named by REA_VLM_READER (agy or claude: it opens the files
+    itself, no model endpoint), else the REA_VLM_* endpoint when set, else Gemini's own API, else None."""
     from . import gemini
 
+    reader = os.getenv("REA_VLM_READER", "").strip().lower()
+    if reader == "agy":
+        from .agy import AgyClient
+
+        return AgyClient(cache_dir)
+    if reader == "claude":
+        from .claude_reader import ClaudeClient
+
+        return ClaudeClient(cache_dir)
+    if reader:
+        raise ValueError(f"REA_VLM_READER must be agy or claude, got {reader!r}")
     cfg = VLMConfig.from_env()
     if cfg is not None:
         return VLMClient(cfg, cache_dir)
