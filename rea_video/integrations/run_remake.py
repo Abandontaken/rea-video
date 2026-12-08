@@ -56,12 +56,41 @@ def _validate_job_id(job_id: str) -> str:
     return job_id
 
 
+_OUTPUT_PATH_KEYS = ("output_dir", "output_path")
+
+
 def _validate_output_path(output_path: str | Path, base_dir: Path, label: str = "output_path") -> Path:
     resolved = Path(output_path).expanduser().resolve()
     base = base_dir.expanduser().resolve()
     if not resolved.is_relative_to(base):
         raise ValueError(f"{label} ({resolved}) 不在 {base} 下，拒绝执行")
     return resolved
+
+
+def _validate_model_options(model_options, base_dir: Path | None, out_root: Path | None = None) -> None:
+    """Validate any output path overrides inside model_options before merging them into tool params."""
+    if model_options is None:
+        return
+    if not isinstance(model_options, dict):
+        raise ValueError("model_options 必须是对象，拒绝执行")
+    scopes: list[tuple[str, dict]] = [("model_options", model_options)]
+    for sub_key in ("options", "extra"):
+        sub = model_options.get(sub_key)
+        if isinstance(sub, dict):
+            scopes.append((f"model_options.{sub_key}", sub))
+    for prefix, mapping in scopes:
+        for key in _OUTPUT_PATH_KEYS:
+            if key not in mapping or mapping[key] is None:
+                continue
+            val = mapping[key]
+            if not isinstance(val, (str, Path)):
+                raise ValueError(f"{prefix}.{key} 必须是路径字符串，拒绝执行")
+            if not str(val).strip():
+                raise ValueError(f"{prefix}.{key} 不能为空，拒绝执行")
+            if out_root is not None:
+                _validate_output_path(val, out_root, f"{prefix}.{key}")
+            if base_dir is not None:
+                _validate_output_path(val, base_dir, f"{prefix}.{key}")
 
 
 def _adapt_unit_params(eng_tool, raw_params: dict, model_options: dict | None, job_id: str) -> dict:
@@ -81,6 +110,8 @@ def _adapt_unit_params(eng_tool, raw_params: dict, model_options: dict | None, j
         p["output_path"] = str(_validate_output_path(output_dir / f"{safe_id}.mp4", output_dir))
     elif p.get("output_path") and output_dir is not None:
         _validate_output_path(p["output_path"], output_dir)
+    sandbox_base = output_dir or (Path(p["output_path"]).expanduser().resolve().parent if p.get("output_path") else None)
+    _validate_model_options(model_options, sandbox_base)
     if "task_id" in allowed and "task_id" not in p and p.get("output_path"):
         op = Path(p["output_path"])
         tf = op.with_suffix(".task.json")
@@ -116,6 +147,11 @@ def _adapt_unit_params(eng_tool, raw_params: dict, model_options: dict | None, j
                 p["extra"] = {**(p.get("extra") or {}), **rest}
     else:
         p.update(m_opts)
+    if sandbox_base is not None:
+        if p.get("output_dir"):
+            _validate_output_path(p["output_dir"], sandbox_base, "output_dir")
+        if p.get("output_path"):
+            _validate_output_path(p["output_path"], sandbox_base, "output_path")
     return p
 
 
@@ -185,6 +221,10 @@ def main() -> None:
                 _validate_output_path(od / f"{safe_id}.mp4", od)
             except ValueError as exc:
                 sys.exit(f"shot {j.get('shot')}: {exc}")
+        try:
+            _validate_model_options(j.get("model_options"), od, out_root)
+        except ValueError as exc:
+            sys.exit(f"shot {j.get('shot')}: {exc}")
 
     def picked(j: dict) -> bool:
         if not (only or only_units):
