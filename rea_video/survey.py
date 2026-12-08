@@ -983,7 +983,11 @@ def build_timeline(track: FrameTrack, shots: list[Shot], found: dict, meta: dict
             busy.append([round(v["t"][0], 3), round(v["t"][1], 3)])
         elif ans == "cut" or (ans == "unsure"):
             a, z = frame_at(track, v["t"][0]) + 1, frame_at(track, v["t"][1]) + 1
-            b = a + int(np.argmax(score[a:max(a + 1, z)]))
+            seg = score[a:max(a + 1, z)]
+            if not len(seg):
+                k += 1
+                continue
+            b = a + int(np.argmax(seg))
             if ans == "unsure" and z - a <= 2 and score[b] < 0.25:
                 k += 1
                 continue  # neighbouring frames nobody could tell apart, and no sudden change between them

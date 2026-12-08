@@ -631,7 +631,11 @@ def _draft(strategy: str, refs: list[dict], brief: list[dict], swaps: list[dict]
 
 
 def _mmss(t: float, ms: bool = False) -> str:
-    return f"{int(t // 60):02d}:{t % 60:06.3f}" if ms else f"{int(t // 60):02d}:{int(round(t)) % 60:02d}"
+    if ms:
+        total_ms = max(0, int(round(t * 1000)))
+        return f"{total_ms // 60000:02d}:{(total_ms % 60000) / 1000:06.3f}"
+    total_s = max(0, int(round(t)))
+    return f"{total_s // 60:02d}:{total_s % 60:02d}"
 
 
 def _inputs(strategy: str, refs: list[dict], seg: list[dict], spec: dict, b: dict | None = None) -> list[dict]:

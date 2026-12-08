@@ -1,6 +1,7 @@
 """Image / video readers: Gemini through its own API (gemini.py), or a multimodal model's OpenAI-compatible endpoint.
 
 Config:
+  REA_VLM_READER = agy | claude  (an agent CLI on this machine reads every picture itself; used before anything below)
   GEMINI_API_KEY (or GOOGLE_API_KEY), model REA_GEMINI_MODEL
   REA_VLM_BASE_URL / REA_VLM_API_KEY / REA_VLM_MODEL   (a model's own endpoint; used when set)
 REA_VLM_MODEL may be a comma-separated fallback list.
@@ -453,7 +454,9 @@ def take_results(raw: dict, n: int) -> list[dict]:
 
 
 WHOLE_PROMPT = """你是短视频拆解专家。完整观看并**仔细收听**这条视频，拆解它的结构、文案、声音与整体制作方式。
-声音要拆到可以复刻：旁白是真人还是 TTS、音色；背景音乐的风格/情绪/节奏/是否 AI 生成或知名歌曲；
+声音要拆到可以复刻：旁白是真人还是 TTS、音色；人声从哪来：画面里的人开口说、口型对得上、带着现场的空间感和环境声，是拍的时候同期录的（on_camera）；
+画面里看不到说话的人、或人在画面里但嘴没在动 / 口型对不上，是后期另配的旁白或口播（voice_over）；两种都有写 both；没人说话写 none。每句台词也标 on_screen：说这句时画面里能看到这个人开口说。
+背景音乐的风格/情绪/节奏/是否 AI 生成或知名歌曲；
 判断音乐来源时结合视频形式：AI 音乐 MV（整片一首歌、歌词唱的就是画面内容）大概率是 AI 生成的歌；普通视频的垫底配乐大概率是现成曲库；
 能认出歌名就写出来；lyrics_match_content 表示歌词是否在唱这条视频的具体内容/角色/商品。
 每一个音效出现的时间点、类型，以及它对应画面上的什么事件。
@@ -471,8 +474,8 @@ WHOLE_PROMPT = """你是短视频拆解专家。完整观看并**仔细收听**�
   "hook": "开头 3 秒如何抓人",
   "highlights": ["这条视频能火 / 能卖货的关键做法，2–4 条，每条写手法 + 在哪一秒 + 为什么有效，不写空话"],
   "segments": [{{"start": 0.0, "end": 3.0, "role": "<<NARRATIVE_ENUM>>", "beat": "这一段在讲什么（一句话，换个题材也能照着写的那种）", "copy": "这一段的旁白/字幕文案", "audio": "人声/音乐/音效"}}],
-  "narration": {{"type": "tts|human|none|mixed", "voice": "性别/年龄感/音色", "style": "语速、情绪、口癖", "language": "zh|en|...",
-                 "lines": [{{"start": 0.0, "end": 2.0, "speaker": "角色编号或 旁白", "text": "台词/旁白原文",
+  "narration": {{"type": "tts|human|none|mixed", "source": "on_camera|voice_over|both|none", "voice": "性别/年龄感/音色", "style": "语速、情绪、口癖", "language": "zh|en|...",
+                 "lines": [{{"start": 0.0, "end": 2.0, "speaker": "角色编号或 旁白", "on_screen": true, "text": "台词/旁白原文（逐句写全，不要省略号）",
                             "delivery": "这句的语气、语速、音量、停顿（压低声音 / 带笑 / 急促 / 叹气）；和上一句一样就留空"}}]}},
   "music": {{"present": true, "segments": [{{"start": 0.0, "end": 10.0}}], "style": "风格", "genre": "流派", "mood": "情绪",
             "instruments": ["主要乐器"], "bpm_estimate": 0, "has_vocals": false,
@@ -657,10 +660,53 @@ def prompt_lang_note() -> str:
     return ""
 
 
-def make_client(cache_dir: Path | None = None):
-    """The configured image / video reader: the REA_VLM_* endpoint when set, else Gemini's own API, else None."""
+def _video_reader(cache_dir: Path | None):
+    """The reader REA_VLM_VIDEO_READER names, or None when unset."""
     from . import gemini
 
+    name = os.getenv("REA_VLM_VIDEO_READER", "").strip().lower()
+    if not name:
+        return None
+    if name == "agy":
+        from .agy import AgyClient
+
+        return AgyClient(cache_dir)
+    if name == "claude":
+        # Claude reads a clip as frames in time order (claude_reader.py).
+        from .claude_reader import ClaudeClient
+
+        return ClaudeClient(cache_dir)
+    if name == "gemini":
+        if not gemini.configured():
+            raise ValueError("REA_VLM_VIDEO_READER=gemini needs GEMINI_API_KEY (or GOOGLE_API_KEY)")
+        return gemini.GeminiClient()
+    raise ValueError(f"REA_VLM_VIDEO_READER must be agy, claude or gemini, got {name!r}")
+
+
+def make_video_reader(cache_dir: Path | None = None):
+    """A reader that really watches a clip (REA_VLM_VIDEO_READER=agy|gemini), or None.
+
+    A gateway can take a clip without error and still hand its model a still; this one is asked what only
+    moving pictures show (the camera's path, see camera.py)."""
+    return _video_reader(cache_dir)
+
+
+def make_client(cache_dir: Path | None = None):
+    """The configured image / video reader: an agent CLI named by REA_VLM_READER (agy or claude: it opens the files
+    itself, no model endpoint), else the REA_VLM_* endpoint when set, else Gemini's own API, else None."""
+    from . import gemini
+
+    reader = os.getenv("REA_VLM_READER", "").strip().lower()
+    if reader == "agy":
+        from .agy import AgyClient
+
+        return AgyClient(cache_dir)
+    if reader == "claude":
+        from .claude_reader import ClaudeClient
+
+        return ClaudeClient(cache_dir)
+    if reader:
+        raise ValueError(f"REA_VLM_READER must be agy or claude, got {reader!r}")
     cfg = VLMConfig.from_env()
     if cfg is not None:
         return VLMClient(cfg, cache_dir)

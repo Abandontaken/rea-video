@@ -52,6 +52,9 @@ codex plugin add rea-video@rea-video
 # Claude Code
 claude plugin marketplace add JuneYaooo/rea-video
 claude plugin install rea-video@rea-video
+
+# Antigravity
+npx skills add JuneYaooo/rea-video -g -a antigravity -y
 ```
 
 `.agents/plugins/marketplace.json` is the agent-agnostic marketplace entry. The agent still installs the CLI the first time it runs a breakdown.
@@ -182,6 +185,11 @@ rea-video is free and open source. Sponsors help keep it maintained.
 </picture></a></td>
 <td><b><a href="https://chatcut.io/r/github-e4rd">ChatCut</a></b> is an AI video editor for Claude Code and Codex that generates the shots, cuts them on a timeline and exports the finished video.<br>
 <a href="https://chatcut.io/r/github-e4rd">Try ChatCut for free</a></td>
+</tr><tr>
+<td align="center" width="200"><a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb"><img src="docs/brand/doubao-logo.png" height="80" alt="Doubao"></a></td>
+<td><b><a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb">Doubao</a></b> is ByteDance's AI assistant. Its desktop app has a work mode that installs skills and runs tasks on your computer, with Seedance video and Seedream image generation built in, so you can go from a breakdown to script, storyboard and shots without setting up a model. Doubao is currently available to users in China only.<br>
+New users get 30 days of membership free, plus 8,800 credits from daily check-ins.<br>
+<a href="https://www.doubao.com/download/desktop?ug_apk_token=2NKHb">Download Doubao for desktop</a></td>
 </tr></table>
 
 <sub>Sponsored · <a href="https://reavideo.ai/en/contact/">Become a sponsor</a></sub>
