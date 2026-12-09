@@ -15,6 +15,8 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
+
 from .util import LOG
 
 SLOW = 2.0
@@ -39,13 +41,37 @@ def _slowed(video: Path, start: float, end: float, out: Path) -> Path:
     return out
 
 
-def _clean(raw: dict, start: float) -> dict | None:
+IN_SHOT = """
+
+第 {item} 项是这个镜头从头到尾的画面（共 {seconds:.1f} 秒，按时间顺序截的帧）。在 JSON 里再加一个 camera_path 字段，单看摄像机（镜头）怎么动，不管内容讲什么：
+- 按时间顺序分段写整段的运镜，每段写起止秒数（从这个镜头开头算）、运镜（可以组合，例如「推近+环绕」「拉远+升起」「下摇+横移」；可用：固定、推、拉、左右摇、上下摇、左右移、升、降、环绕（写顺/逆时针和大约绕了多少度）、跟随、滚转、变焦、手持晃动、甩镜）、方向和幅度（例如「推到脸部大特写」「绕到主体背后约 180 度」）、速度（慢/中/快/加速/减速）、这段开始和结束时的景别与机位角度。
+- 主体自己在动、镜头没动的，写固定；画面完全不动（定格）的写「定格」。
+- 中间有切镜或转场就在那里分段并写明；没有就是一镜到底。
+- path_en：用一句英文写出整段运镜路线（给视频生成模型照着做的）。
+- description 和 camera_move 里说的运镜要和 camera_path 一致。
+camera_path 的格式：{{"one_take": true/false, "segments": [{{"start": 0, "end": 0, "move": "…", "detail": "…", "speed": "…", "from": "景别/角度", "to": "景别/角度"}}], "path_en": "…"}}"""
+
+
+def wanted(shot: dict) -> bool:
+    """Long enough for the camera to move, short enough to read as one clip."""
+    return MIN_SECONDS <= float(shot["end"]) - float(shot["start"]) <= MAX_SECONDS
+
+
+def from_shot_answer(raw: dict, start: float) -> dict | None:
+    """The camera_path a shot read answered alongside the rest (IN_SHOT): its seconds are the shot's own."""
+    got = raw.get("camera_path") if isinstance(raw, dict) else None
+    if not isinstance(got, dict):
+        return None
+    return _clean({**got, "_model": raw.get("_model", "")}, start, slow=1.0)
+
+
+def _clean(raw: dict, start: float, slow: float = SLOW) -> dict | None:
     segments = []
     for item in raw.get("segments") or []:
         if not isinstance(item, dict):
             continue
         try:
-            a, b = float(item.get("start")) / SLOW, float(item.get("end")) / SLOW
+            a, b = float(item.get("start")) / slow, float(item.get("end")) / slow
         except (TypeError, ValueError):
             continue
         segments.append({"start": round(start + a, 2), "end": round(start + b, 2),
@@ -60,7 +86,7 @@ def path_tasks(reader, video: Path, shots: list[dict], out: Path):
     """One task per shot long enough to move, each setting ``shot["camera_path"]``, and a function giving the counts for
     the analysis block once they have run: the caller runs them alongside its other reads."""
 
-    asked = [s for s in shots if MIN_SECONDS <= float(s["end"]) - float(s["start"]) <= MAX_SECONDS]
+    asked = [s for s in shots if wanted(s)]
     errors: list[str] = []
 
     def one(shot: dict) -> None:
@@ -100,15 +126,40 @@ CUT_PAD = 1.5
 CUT_SPAN = 8.0
 
 
-def check_cuts(reader, video: Path, cuts: list[dict], duration: float, out: Path, workers: int = 3) -> tuple[list[dict], dict]:
+HARD_RATIO = 8.0   # the change at the cut, over the usual frame-to-frame change around it
+HARD_CHANGE = 0.1  # and large in itself (mean gray change, 0..1): a flicker in a still shot is not a cut
+AROUND = 4         # frames either side the usual change is taken from: a cut is one frame, a move spans several
+
+
+def hard_cut(track, frame: int) -> bool:
+    """A cut the pixels settle: the picture jumps between two frames far more than in the frames right next to them.
+    A fast camera move changes several frames in a row a lot, a dissolve changes each frame a little: neither
+    passes, both are left to the watcher."""
+    diffs = getattr(track, "pix_diff", None)
+    if diffs is None or not 0 < frame < len(diffs):
+        return False
+    lo, hi = max(1, frame - AROUND), min(len(diffs), frame + AROUND + 1)
+    near = range(max(lo, frame - 2), min(hi, frame + 3))
+    peak = max(near, key=lambda i: float(diffs[i]))
+    rest = [float(diffs[i]) for i in range(lo, hi) if abs(i - peak) > 1]
+    if not rest:
+        return False
+    usual = float(np.median(rest))
+    return float(diffs[peak]) >= HARD_CHANGE and float(diffs[peak]) >= HARD_RATIO * max(usual, 0.004)
+
+
+def check_cuts(reader, video: Path, cuts: list[dict], duration: float, out: Path, workers: int = 3,
+               track=None) -> tuple[list[dict], dict]:
     """Survey cuts that only a look at stills found, checked by a reader that watches the clip around them.
 
     A fast camera move (an orbit, a whip, a push through clouds) changes the picture as much as a cut does
     from one still to the next; a cut the pixels' own detector found ("tool") is kept as it is."""
 
     doubtful = [c for c in cuts if c.get("by") != "tool" and c.get("kind", "cut") == "cut"]
+    settled = [c for c in doubtful if track is not None and "frame" in c and hard_cut(track, int(c["frame"]))]
+    doubtful = [c for c in doubtful if c not in settled]
     if not doubtful:
-        return cuts, {"asked": 0, "dropped": []}
+        return cuts, {"asked": 0, "dropped": [], "settled_by_pixels": len(settled)}
     groups: list[list[dict]] = []
     for cut in sorted(doubtful, key=lambda c: c["t"]):
         if groups and cut["t"] + CUT_PAD - (groups[-1][0]["t"] - CUT_PAD) <= CUT_SPAN:
@@ -144,4 +195,4 @@ def check_cuts(reader, video: Path, cuts: list[dict], duration: float, out: Path
     kept = [c for c in cuts if c["t"] not in dropped]
     if dropped:
         LOG.info("camera: %d survey cuts were one moving shot, dropped (%s)", len(dropped), ", ".join(f"{t:.2f}" for t in sorted(dropped)))
-    return kept, {"asked": len(doubtful), "dropped": sorted(dropped), "errors": errors}
+    return kept, {"asked": len(doubtful), "dropped": sorted(dropped), "errors": errors, "settled_by_pixels": len(settled)}
