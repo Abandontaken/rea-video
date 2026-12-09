@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sys
+import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable
 
@@ -352,3 +353,15 @@ def model_threads() -> int:
     usable = _usable_cpus()
     fast = _fast_cores() or max(1, usable // 2)
     return max(1, min(fast, usable, MAX_MODEL_THREADS))
+
+
+def progress(out: Path, step: str, done: int | None = None, total: int | None = None) -> None:
+    """Where a run is, in ``<out>/progress.json``, for a caller that shows it while the run goes on: step is
+    survey | cut_check | local | look | finish; look counts its model reads in done / total."""
+    try:
+        path = Path(out) / "progress.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"step": step, "done": done, "total": total, "at": time.time()}), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:  # progress is only shown, never needed
+        pass

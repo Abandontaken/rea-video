@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,7 +22,7 @@ from .probe import provenance
 from .readings import shot_description, shot_overlay_text  # noqa: F401
 from .motion import element_crops, motion_events, palette, strip_frames
 from .shots import build_track, detect_shots
-from .util import LOG, fmt_time, read_image, read_json, round_floats, write_json
+from .util import LOG, fmt_time, progress, read_image, read_json, round_floats, write_json
 from . import aspects
 from .faces import MIN_AREA, shot_faces
 from .visual import LABEL_SHORT, shot_sheet, storyboard
@@ -198,7 +199,7 @@ def decode_fingerprint() -> str:
 
 
 def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, whole_vlm: bool = True,
-              ocr: bool = True, workers: int = 3, engine: str | None = None, max_shots_vlm: int = 60,
+              ocr: bool = True, workers: int = 6, engine: str | None = None, max_shots_vlm: int = 60,
               platform_meta: dict | None = None, stems: bool = True, memory: bool = True, packaging: bool = True, asr: bool = True,
               lang: str = "zh", speakers: bool = True, survey: bool = True, moments: bool = True) -> dict:
     lang = set_lang(lang)
@@ -222,6 +223,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
     if (timeline is None or "keyframes" not in timeline) and use_vlm and survey:
         vlm_client = make_client(out / "vlm_cache")
         if vlm_client is not None:
+            progress(out, "survey")
             try:
                 got = run_survey(video, out, track, shots, info, asker=vlm_asker(vlm_client, prompt_lang_note()), workers=workers)
                 LOG.info("survey: %s", {k: got.get(k) for k in ("status", "rounds", "shots", "keyframes")})
@@ -238,10 +240,12 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
         if watcher is not None:
             from . import camera
 
-            cuts, cut_check = camera.check_cuts(watcher, video, cuts, info.duration, out)
+            progress(out, "cut_check")
+            cuts, cut_check = camera.check_cuts(watcher, video, cuts, info.duration, out, workers=workers)
         shots = shots_from_cuts(track, shots, cuts)
         LOG.info("survey: %d shots after the overview and closer looks", len(shots))
     keyframes = (timeline or {}).get("keyframes") or {}
+    progress(out, "local")
     marks = [s.t(b) for s in shots for b in s.beats]
     audio = analyze_audio(str(video), [s.start for s in shots[1:]], marks) if info.has_audio else {"has_audio": False}
     stems_job = None
@@ -472,22 +476,48 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             import contextvars
 
             units = vlm_units(shot_records, max_shots_vlm)
-            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-                for fut in [pool.submit(contextvars.copy_context().run, run_unit, u) for u in units]:
-                    fut.result()
-            if whole_vlm:
-                try:
-                    raw_whole, vlm_info["whole_media"] = ask_whole(client, video, info.duration, shot_records, out)
-                    whole = normalize_whole(raw_whole)
-                except Exception as exc:
-                    vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
             from .vlm import make_video_reader
 
+            # The shots, the whole video and the camera paths are read independently of one another: all in one
+            # pool, the long whole-video read first, so none waits for another pass to end.
+            reads: list = []
+            got_whole: dict = {}
+            if whole_vlm:
+                def run_whole() -> None:
+                    try:
+                        got_whole["raw"], vlm_info["whole_media"] = ask_whole(client, video, info.duration, shot_records, out)
+                    except Exception as exc:
+                        vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
+                reads.append(run_whole)
+            reads += [lambda u=u: run_unit(u) for u in units]
             watcher = make_video_reader(out / "vlm_cache")
+            camera_summary = None
             if watcher is not None:
                 from . import camera
 
-                vlm_info["camera"] = {**camera.read_paths(watcher, video, shot_records, out), "cut_check": cut_check}
+                camera_tasks, camera_summary = camera.path_tasks(watcher, video, shot_records, out)
+                reads += camera_tasks
+            done, done_lock = [0], threading.Lock()
+            progress(out, "look", 0, len(reads))
+
+            def counted(task) -> None:
+                try:
+                    task()
+                finally:
+                    with done_lock:
+                        done[0] += 1
+                        progress(out, "look", done[0], len(reads))
+
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                for fut in [pool.submit(contextvars.copy_context().run, counted, t) for t in reads]:
+                    fut.result()
+            if "raw" in got_whole:
+                try:
+                    whole = normalize_whole(got_whole["raw"])
+                except Exception as exc:
+                    vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
+            if camera_summary is not None:
+                vlm_info["camera"] = {**camera_summary(), "cut_check": cut_check}
             asked = [r for u in units for r in u]
             ok_shots = sum(1 for r in asked if r.get("vlm"))
             vlm_info.update(ok_shots=ok_shots, asked_shots=len(asked), total_shots=len(shot_records), calls=len(units), whole_ok=whole is not None)
@@ -583,6 +613,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             breakdown["layer_scenes"] = {"file": "frames/scenes.json", "count": len(sc["scenes"])}
         except Exception as exc:  # noqa: BLE001
             LOG.warning("scene frames skipped (%s: %s); rerun with `rea-video frames %s`", type(exc).__name__, exc, out)
+    progress(out, "finish")
     finalize(breakdown, out, engine=engine)
     LOG.info("done in %.1fs -> %s", time.time() - t0, out)
     return breakdown

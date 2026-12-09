@@ -5,8 +5,8 @@ not watch video: a clip handed to it is cut into a few frames first, in time ord
 hear either (``hears_sound``).
 
 Turn it on with REA_VLM_READER=claude. REA_CLAUDE_MODEL picks the model (default: the login's own),
-REA_CLAUDE_BIN the binary, REA_CLAUDE_CONCURRENCY how many run at once (default 3), REA_CLAUDE_TIMEOUT seconds per
-answer, REA_CLAUDE_CLIP_FRAMES how many frames stand for a clip (default 8).
+REA_CLAUDE_BIN the binary, REA_CLAUDE_CONCURRENCY how many run at once in this process, every reader together (default 6),
+REA_CLAUDE_TIMEOUT seconds per answer, REA_CLAUDE_CLIP_FRAMES how many frames stand for a clip (default 8).
 """
 from __future__ import annotations
 
@@ -53,6 +53,19 @@ def _clip_frames(clip: Path, folder: Path, stem: str, count: int) -> list[Path]:
     return frames
 
 
+_SLOTS: threading.Semaphore | None = None
+_SLOTS_LOCK = threading.Lock()
+
+
+def _slots() -> threading.Semaphore:
+    """One limit for the process: the shot reader and the clip reader are separate clients on the same sign-in."""
+    global _SLOTS
+    with _SLOTS_LOCK:
+        if _SLOTS is None:
+            _SLOTS = threading.Semaphore(max(1, int(os.getenv("REA_CLAUDE_CONCURRENCY", "") or 6)))
+        return _SLOTS
+
+
 class ClaudeClient:
     """ask_json(prompt, media) like VLMClient; media = [(path, mime)], images, and clips read as frames."""
 
@@ -66,7 +79,7 @@ class ClaudeClient:
         self.model = os.getenv("REA_CLAUDE_MODEL", "")
         self.timeout = float(os.getenv("REA_CLAUDE_TIMEOUT", "") or 600)
         self.clip_frames = max(2, int(os.getenv("REA_CLAUDE_CLIP_FRAMES", "") or 8))
-        self._slots = threading.Semaphore(max(1, int(os.getenv("REA_CLAUDE_CONCURRENCY", "") or 3)))
+        self._slots = _slots()
         self.cache_dir = cache_dir
         if cache_dir:
             cache_dir.mkdir(parents=True, exist_ok=True)

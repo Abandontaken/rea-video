@@ -56,8 +56,9 @@ def _clean(raw: dict, start: float) -> dict | None:
             "path_en": str(raw.get("path_en") or "").strip(), "by": raw.get("_model", "")}
 
 
-def read_paths(reader, video: Path, shots: list[dict], out: Path, workers: int = 3) -> dict:
-    """Sets ``shot["camera_path"]`` on every shot long enough to move; returns counts for the analysis block."""
+def path_tasks(reader, video: Path, shots: list[dict], out: Path):
+    """One task per shot long enough to move, each setting ``shot["camera_path"]``, and a function giving the counts for
+    the analysis block once they have run: the caller runs them alongside its other reads."""
 
     asked = [s for s in shots if MIN_SECONDS <= float(s["end"]) - float(s["start"]) <= MAX_SECONDS]
     errors: list[str] = []
@@ -65,8 +66,8 @@ def read_paths(reader, video: Path, shots: list[dict], out: Path, workers: int =
     def one(shot: dict) -> None:
         start, end = float(shot["start"]), float(shot["end"])
         tag = hashlib.sha1(f"{video.resolve()}:{start:.3f}:{end:.3f}".encode()).hexdigest()[:10]
-        clip = _slowed(video, start, end, out / "camera" / f"{shot.get('id', tag)}_{tag}.mp4")
         try:
+            clip = _slowed(video, start, end, out / "camera" / f"{shot.get('id', tag)}_{tag}.mp4")
             raw = reader.ask_json(PROMPT.format(slow=SLOW, seconds=(end - start) * SLOW), [(clip, "video/mp4")])
         except Exception as exc:  # noqa: BLE001  the breakdown goes on without the path
             errors.append(f"{shot.get('id')}: {str(exc)[:160]}")
@@ -75,11 +76,21 @@ def read_paths(reader, video: Path, shots: list[dict], out: Path, workers: int =
         if path:
             shot["camera_path"] = path
 
+    def summary() -> dict:
+        return {"asked": len(asked), "ok": sum(1 for s in asked if s.get("camera_path")), "by": reader.describe(), "errors": errors}
+
     LOG.info("camera paths: %d shots, by %s", len(asked), reader.describe())
+    return [lambda s=s: one(s) for s in asked], summary
+
+
+def read_paths(reader, video: Path, shots: list[dict], out: Path, workers: int = 3) -> dict:
+    """Sets ``shot["camera_path"]`` on every shot long enough to move; returns counts for the analysis block."""
+
+    tasks, summary = path_tasks(reader, video, shots, out)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for fut in [pool.submit(contextvars.copy_context().run, one, s) for s in asked]:
+        for fut in [pool.submit(contextvars.copy_context().run, t) for t in tasks]:
             fut.result()
-    return {"asked": len(asked), "ok": sum(1 for s in asked if s.get("camera_path")), "by": reader.describe(), "errors": errors}
+    return summary()
 
 
 CUT_PROMPT = """这个视频是原片一段放慢 {slow:g} 倍后的样子（共 {seconds:.1f} 秒）。看图片的人怀疑下面这些时间点（放慢后视频里的秒数）有切镜：{points}。
