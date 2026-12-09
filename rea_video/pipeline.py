@@ -23,6 +23,7 @@ from .probe import provenance
 from .readings import shot_description, shot_overlay_text  # noqa: F401
 from .motion import element_crops, motion_events, palette, strip_frames
 from .shots import build_track, detect_shots
+from .fallback import with_fallback
 from .util import LOG, fmt_time, progress, read_image, read_json, round_floats, write_json
 from . import aspects
 from .faces import MIN_AREA, shot_faces
@@ -230,7 +231,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
     timeline = load_timeline(out, video, info)
     vlm_client = None  # one client for the survey and the shot pass: a model found down stays skipped
     if (timeline is None or "keyframes" not in timeline) and use_vlm and survey:
-        vlm_client = make_client(vlm_cache(out))
+        vlm_client = with_fallback(make_client(vlm_cache(out)), vlm_cache(out))
         if vlm_client is not None:
             progress(out, "survey")
             try:
@@ -245,7 +246,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
         from .vlm import make_video_reader
 
         cuts = timeline["cuts"]
-        watcher = make_video_reader(vlm_cache(out)) if use_vlm else None
+        watcher = with_fallback(make_video_reader(vlm_cache(out)), vlm_cache(out), watch=True) if use_vlm else None
         if watcher is not None:
             from . import camera
 
@@ -422,7 +423,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
     vlm_info = {"used": False, "requested": use_vlm, "status": "off"}
     whole = None
     if use_vlm:
-        vlm_client = vlm_client or make_client(vlm_cache(out))
+        vlm_client = vlm_client or with_fallback(make_client(vlm_cache(out)), vlm_cache(out))
         if vlm_client is None:
             LOG.warning("--vlm requested but no VLM config found (GEMINI_API_KEY / REA_VLM_*); continuing without it")
             vlm_info = {"used": False, "requested": True, "status": "not_configured", "error": "no_config"}
@@ -490,7 +491,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
 
             # The camera's path stays a read of its own: asked inside the shot read it came back with about half
             # the detail (fewer moves, rolls missed).
-            watcher = make_video_reader(vlm_cache(out))
+            watcher = with_fallback(make_video_reader(vlm_cache(out)), vlm_cache(out), watch=True)
 
             # The shots, the whole video and the camera paths are read independently of one another: all in one
             # pool, the long whole-video read first, so none waits for another pass to end.
@@ -531,7 +532,8 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 vlm_info["camera"] = {**camera_summary(), "cut_check": cut_check}
             asked = [r for u in units for r in u]
             ok_shots = sum(1 for r in asked if r.get("vlm"))
-            vlm_info.update(ok_shots=ok_shots, asked_shots=len(asked), total_shots=len(shot_records), calls=len(units), whole_ok=whole is not None)
+            vlm_info.update(ok_shots=ok_shots, asked_shots=len(asked), total_shots=len(shot_records), calls=len(units), whole_ok=whole is not None,
+                            model=client.describe())  # the readers that answered, a fallback included
             if ok_shots == len(asked) and (whole is not None or not whole_vlm):
                 vlm_info.update(used=True, status="ok")
             elif ok_shots or whole is not None:
