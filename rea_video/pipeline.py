@@ -133,6 +133,17 @@ def ask_whole(client, video: Path, duration: float, shot_records: list[dict], ou
         return with_sheets(), "frames_fallback"
 
 
+def survey_keyframes(keyframes: dict[str, list[dict]], shot) -> list[dict]:
+    """The survey's key frames that fall inside this shot, by time. The survey numbers its shots before the cuts are
+    checked; a cut added or dropped after that renumbers every later shot, so a lookup by number hands a shot the
+    frames of another one (and its description, read off them, belongs to that other shot)."""
+    rows = sorted((r for kf in keyframes.values() for r in kf if shot.start_frame <= int(r.get("frame", -1)) < shot.end_frame),
+                  key=lambda r: r["frame"])
+    if rows and rows[0]["frame"] != shot.start_frame:
+        rows.insert(0, {"frame": shot.start_frame, "t": round(shot.t(shot.start_frame), 3), "role": "first", "by": "tool"})
+    return rows
+
+
 def key_sheet_times(kf: list[dict]) -> list[float]:
     """Times of a shot's contact-sheet frames: its key frames, at most KEY_SHEET_MAX, named roles first."""
     rows = kf
@@ -255,8 +266,8 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
     # first / last frames come from whole-video decodes (a decode per shot starts from the key frame before it each
     # time) running while the text is read
     still_w = min(1080, info.display_size[0] or 1080)  # never upscale; rotated video: displayed width
-    kf_by_shot = {s.index: keyframes.get(str(s.index)) or [{"frame": f, "t": round(s.t(f), 3), "role": "first" if f == s.start_frame else "change", "by": "tool"}
-                                                         for f in key_frames(track, s.start_frame, s.end_frame)] for s in shots}
+    kf_by_shot = {s.index: survey_keyframes(keyframes, s) or [{"frame": f, "t": round(s.t(f), 3), "role": "first" if f == s.start_frame else "change", "by": "tool"}
+                                                            for f in key_frames(track, s.start_frame, s.end_frame)] for s in shots}
     still_jobs = []
     for s in shots:
         sid = f"shot_{s.index:03d}"
