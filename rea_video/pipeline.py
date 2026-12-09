@@ -448,16 +448,6 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 spoken = getattr(client, "hears_sound", True) and speaks_in(audio, first["start"], first["start"] + min(span, 12.0))
                 if client.media in ("both", "video"):
                     prompt += SOUND_NOTE if spoken else SILENT_NOTE
-                with_camera = len(unit) == 1 and first["id"] in in_shot
-                if with_camera:
-                    # the camera's path is read in the same look as the rest of the shot: one call, and the move
-                    # the description names is the one the path traces
-                    try:
-                        whole_shot = cut_clip(video, first["start"], first["duration"], out / "clips" / f"{first['id']}_shot.mp4", width=480)
-                        media.append((whole_shot, "video/mp4"))
-                        prompt += camera.IN_SHOT.format(item=len(media), seconds=first["duration"])
-                    except Exception:  # noqa: BLE001  the camera pass reads it on its own afterwards
-                        with_camera = False
                 prompt += prompt_lang_note()
                 fallback = None
                 try:
@@ -484,11 +474,6 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                     if raw is None:
                         vlm_info["errors"].append(f"{first['id']}: {str(exc)[:160]}")
                         return
-                if with_camera and isinstance(raw, dict):
-                    path = camera.from_shot_answer(raw, first["start"])
-                    if path:
-                        first["camera_path"] = path
-                    raw = {k: v for k, v in raw.items() if k != "camera_path"}
                 answers = take_results(raw, len(unit)) if len(unit) > 1 else [raw]
                 for i, (rec, ans) in enumerate(zip(unit, answers)):
                     rec["vlm"] = normalize_shot_result(ans)
@@ -503,11 +488,9 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             from . import camera
             from .vlm import make_video_reader
 
+            # The camera's path stays a read of its own: asked inside the shot read it came back with about half
+            # the detail (fewer moves, rolls missed).
             watcher = make_video_reader(vlm_cache(out))
-            # A reader that sees a clip as frames, the same one for shots and clips: the camera's path is asked in
-            # the shot's own read (single-shot units), not in a second look at the same shot.
-            in_shot = ({u[0]["id"] for u in units if len(u) == 1 and camera.wanted(u[0])}
-                       if watcher is not None and type(watcher) is type(client) and client.media == "frames" else set())
 
             # The shots, the whole video and the camera paths are read independently of one another: all in one
             # pool, the long whole-video read first, so none waits for another pass to end.
@@ -523,7 +506,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             reads += [lambda u=u: run_unit(u) for u in units]
             camera_summary = None
             if watcher is not None:
-                camera_tasks, camera_summary = camera.path_tasks(watcher, video, [r for r in shot_records if r["id"] not in in_shot], out)
+                camera_tasks, camera_summary = camera.path_tasks(watcher, video, shot_records, out)
                 reads += camera_tasks
             done, done_lock = [0], threading.Lock()
             progress(out, "look", 0, len(reads))
@@ -545,16 +528,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 except Exception as exc:
                     vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
             if camera_summary is not None:
-                # a shot read that came back without the path: the camera pass reads that shot on its own
-                missed = [r for r in shot_records if r["id"] in in_shot and not r.get("camera_path")]
-                if missed:
-                    retry, _ = camera.path_tasks(watcher, video, missed, out)
-                    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-                        for fut in [pool.submit(contextvars.copy_context().run, t) for t in retry]:
-                            fut.result()
-                wanted = [r for r in shot_records if camera.wanted(r)]
-                vlm_info["camera"] = {**camera_summary(), "asked": len(wanted), "ok": sum(1 for r in wanted if r.get("camera_path")),
-                                      "in_shot_read": len(in_shot) - len(missed), "cut_check": cut_check}
+                vlm_info["camera"] = {**camera_summary(), "cut_check": cut_check}
             asked = [r for u in units for r in u]
             ok_shots = sum(1 for r in asked if r.get("vlm"))
             vlm_info.update(ok_shots=ok_shots, asked_shots=len(asked), total_shots=len(shot_records), calls=len(units), whole_ok=whole is not None)

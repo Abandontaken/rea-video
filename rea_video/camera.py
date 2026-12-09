@@ -41,37 +41,18 @@ def _slowed(video: Path, start: float, end: float, out: Path) -> Path:
     return out
 
 
-IN_SHOT = """
-
-第 {item} 项是这个镜头从头到尾的画面（共 {seconds:.1f} 秒，按时间顺序截的帧）。在 JSON 里再加一个 camera_path 字段，单看摄像机（镜头）怎么动，不管内容讲什么：
-- 按时间顺序分段写整段的运镜，每段写起止秒数（从这个镜头开头算）、运镜（可以组合，例如「推近+环绕」「拉远+升起」「下摇+横移」；可用：固定、推、拉、左右摇、上下摇、左右移、升、降、环绕（写顺/逆时针和大约绕了多少度）、跟随、滚转、变焦、手持晃动、甩镜）、方向和幅度（例如「推到脸部大特写」「绕到主体背后约 180 度」）、速度（慢/中/快/加速/减速）、这段开始和结束时的景别与机位角度。
-- 主体自己在动、镜头没动的，写固定；画面完全不动（定格）的写「定格」。
-- 中间有切镜或转场就在那里分段并写明；没有就是一镜到底。
-- path_en：用一句英文写出整段运镜路线（给视频生成模型照着做的）。
-- description 和 camera_move 里说的运镜要和 camera_path 一致。
-camera_path 的格式：{{"one_take": true/false, "segments": [{{"start": 0, "end": 0, "move": "…", "detail": "…", "speed": "…", "from": "景别/角度", "to": "景别/角度"}}], "path_en": "…"}}"""
-
-
 def wanted(shot: dict) -> bool:
     """Long enough for the camera to move, short enough to read as one clip."""
     return MIN_SECONDS <= float(shot["end"]) - float(shot["start"]) <= MAX_SECONDS
 
 
-def from_shot_answer(raw: dict, start: float) -> dict | None:
-    """The camera_path a shot read answered alongside the rest (IN_SHOT): its seconds are the shot's own."""
-    got = raw.get("camera_path") if isinstance(raw, dict) else None
-    if not isinstance(got, dict):
-        return None
-    return _clean({**got, "_model": raw.get("_model", "")}, start, slow=1.0)
-
-
-def _clean(raw: dict, start: float, slow: float = SLOW) -> dict | None:
+def _clean(raw: dict, start: float) -> dict | None:
     segments = []
     for item in raw.get("segments") or []:
         if not isinstance(item, dict):
             continue
         try:
-            a, b = float(item.get("start")) / slow, float(item.get("end")) / slow
+            a, b = float(item.get("start")) / SLOW, float(item.get("end")) / SLOW
         except (TypeError, ValueError):
             continue
         segments.append({"start": round(start + a, 2), "end": round(start + b, 2),
