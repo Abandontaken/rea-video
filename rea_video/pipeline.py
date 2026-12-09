@@ -198,8 +198,8 @@ _EN_PROMPT_FIELDS = (re.compile(r'\n[ \t]*"(?:video|motion)_prompt_en": "[^"\n]*
 
 
 def without_english_prompts(prompt: str) -> str:
-    """The shot question without the English copies of the replication prompts, for a caller that never uses them
-    (REA_PROMPTS_EN=0): about a fifth of every shot answer, written and paid for and thrown away."""
+    """The shot question without the English copies of the replication prompts (REA_PROMPTS_EN=0): shorter answers
+    when only the prompts in the report language are wanted."""
     for pattern in _EN_PROMPT_FIELDS:
         prompt = pattern.sub("", prompt)
     return prompt
