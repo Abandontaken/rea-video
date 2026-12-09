@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -189,6 +190,23 @@ def vlm_cache(out: Path) -> Path:
     the run's own folder."""
     shared = os.getenv("REA_VLM_CACHE_DIR", "").strip()
     return Path(shared).expanduser() if shared else Path(out) / "vlm_cache"
+
+
+_EN_PROMPT_FIELDS = (re.compile(r'\n[ \t]*"(?:video|motion)_prompt_en": "[^"\n]*",'),   # a field followed by another
+                     re.compile(r',\n[ \t]*"(?:video|motion)_prompt_en": "[^"\n]*"'),   # the last field
+                     re.compile(r', "(?:video|motion)_prompt_en": "[^"\n]*"'))           # inline (a take's segments)
+
+
+def without_english_prompts(prompt: str) -> str:
+    """The shot question without the English copies of the replication prompts, for a caller that never uses them
+    (REA_PROMPTS_EN=0): about a fifth of every shot answer, written and paid for and thrown away."""
+    for pattern in _EN_PROMPT_FIELDS:
+        prompt = pattern.sub("", prompt)
+    return prompt
+
+
+def english_prompts_wanted() -> bool:
+    return os.getenv("REA_PROMPTS_EN", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
 def decode_fingerprint() -> str:
@@ -450,6 +468,8 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 if client.media in ("both", "video"):
                     prompt += SOUND_NOTE if spoken else SILENT_NOTE
                 prompt += prompt_lang_note()
+                if not english_prompts_wanted():
+                    prompt = without_english_prompts(prompt)
                 fallback = None
                 try:
                     if client.media in ("both", "video"):  # a clip that fails to encode costs this unit its video, not the run
