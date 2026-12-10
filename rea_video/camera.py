@@ -15,6 +15,8 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
+
 from .util import LOG
 
 SLOW = 2.0
@@ -39,6 +41,11 @@ def _slowed(video: Path, start: float, end: float, out: Path) -> Path:
     return out
 
 
+def wanted(shot: dict) -> bool:
+    """Long enough for the camera to move, short enough to read as one clip."""
+    return MIN_SECONDS <= float(shot["end"]) - float(shot["start"]) <= MAX_SECONDS
+
+
 def _clean(raw: dict, start: float) -> dict | None:
     segments = []
     for item in raw.get("segments") or []:
@@ -56,17 +63,18 @@ def _clean(raw: dict, start: float) -> dict | None:
             "path_en": str(raw.get("path_en") or "").strip(), "by": raw.get("_model", "")}
 
 
-def read_paths(reader, video: Path, shots: list[dict], out: Path, workers: int = 3) -> dict:
-    """Sets ``shot["camera_path"]`` on every shot long enough to move; returns counts for the analysis block."""
+def path_tasks(reader, video: Path, shots: list[dict], out: Path):
+    """One task per shot long enough to move, each setting ``shot["camera_path"]``, and a function giving the counts for
+    the analysis block once they have run: the caller runs them alongside its other reads."""
 
-    asked = [s for s in shots if MIN_SECONDS <= float(s["end"]) - float(s["start"]) <= MAX_SECONDS]
+    asked = [s for s in shots if wanted(s)]
     errors: list[str] = []
 
     def one(shot: dict) -> None:
         start, end = float(shot["start"]), float(shot["end"])
         tag = hashlib.sha1(f"{video.resolve()}:{start:.3f}:{end:.3f}".encode()).hexdigest()[:10]
-        clip = _slowed(video, start, end, out / "camera" / f"{shot.get('id', tag)}_{tag}.mp4")
         try:
+            clip = _slowed(video, start, end, out / "camera" / f"{shot.get('id', tag)}_{tag}.mp4")
             raw = reader.ask_json(PROMPT.format(slow=SLOW, seconds=(end - start) * SLOW), [(clip, "video/mp4")])
         except Exception as exc:  # noqa: BLE001  the breakdown goes on without the path
             errors.append(f"{shot.get('id')}: {str(exc)[:160]}")
@@ -75,11 +83,21 @@ def read_paths(reader, video: Path, shots: list[dict], out: Path, workers: int =
         if path:
             shot["camera_path"] = path
 
+    def summary() -> dict:
+        return {"asked": len(asked), "ok": sum(1 for s in asked if s.get("camera_path")), "by": reader.describe(), "errors": errors}
+
     LOG.info("camera paths: %d shots, by %s", len(asked), reader.describe())
+    return [lambda s=s: one(s) for s in asked], summary
+
+
+def read_paths(reader, video: Path, shots: list[dict], out: Path, workers: int = 3) -> dict:
+    """Sets ``shot["camera_path"]`` on every shot long enough to move; returns counts for the analysis block."""
+
+    tasks, summary = path_tasks(reader, video, shots, out)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for fut in [pool.submit(contextvars.copy_context().run, one, s) for s in asked]:
+        for fut in [pool.submit(contextvars.copy_context().run, t) for t in tasks]:
             fut.result()
-    return {"asked": len(asked), "ok": sum(1 for s in asked if s.get("camera_path")), "by": reader.describe(), "errors": errors}
+    return summary()
 
 
 CUT_PROMPT = """这个视频是原片一段放慢 {slow:g} 倍后的样子（共 {seconds:.1f} 秒）。看图片的人怀疑下面这些时间点（放慢后视频里的秒数）有切镜：{points}。
@@ -89,15 +107,40 @@ CUT_PAD = 1.5
 CUT_SPAN = 8.0
 
 
-def check_cuts(reader, video: Path, cuts: list[dict], duration: float, out: Path, workers: int = 3) -> tuple[list[dict], dict]:
+HARD_RATIO = 8.0   # the change at the cut, over the usual frame-to-frame change around it
+HARD_CHANGE = 0.1  # and large in itself (mean gray change, 0..1): a flicker in a still shot is not a cut
+AROUND = 4         # frames either side the usual change is taken from: a cut is one frame, a move spans several
+
+
+def hard_cut(track, frame: int) -> bool:
+    """A cut the pixels settle: the picture jumps between two frames far more than in the frames right next to them.
+    A fast camera move changes several frames in a row a lot, a dissolve changes each frame a little: neither
+    passes, both are left to the watcher."""
+    diffs = getattr(track, "pix_diff", None)
+    if diffs is None or not 0 < frame < len(diffs):
+        return False
+    lo, hi = max(1, frame - AROUND), min(len(diffs), frame + AROUND + 1)
+    near = range(max(lo, frame - 2), min(hi, frame + 3))
+    peak = max(near, key=lambda i: float(diffs[i]))
+    rest = [float(diffs[i]) for i in range(lo, hi) if abs(i - peak) > 1]
+    if not rest:
+        return False
+    usual = float(np.median(rest))
+    return float(diffs[peak]) >= HARD_CHANGE and float(diffs[peak]) >= HARD_RATIO * max(usual, 0.004)
+
+
+def check_cuts(reader, video: Path, cuts: list[dict], duration: float, out: Path, workers: int = 3,
+               track=None) -> tuple[list[dict], dict]:
     """Survey cuts that only a look at stills found, checked by a reader that watches the clip around them.
 
     A fast camera move (an orbit, a whip, a push through clouds) changes the picture as much as a cut does
     from one still to the next; a cut the pixels' own detector found ("tool") is kept as it is."""
 
     doubtful = [c for c in cuts if c.get("by") != "tool" and c.get("kind", "cut") == "cut"]
+    settled = [c for c in doubtful if track is not None and "frame" in c and hard_cut(track, int(c["frame"]))]
+    doubtful = [c for c in doubtful if c not in settled]
     if not doubtful:
-        return cuts, {"asked": 0, "dropped": []}
+        return cuts, {"asked": 0, "dropped": [], "settled_by_pixels": len(settled)}
     groups: list[list[dict]] = []
     for cut in sorted(doubtful, key=lambda c: c["t"]):
         if groups and cut["t"] + CUT_PAD - (groups[-1][0]["t"] - CUT_PAD) <= CUT_SPAN:
@@ -133,4 +176,4 @@ def check_cuts(reader, video: Path, cuts: list[dict], duration: float, out: Path
     kept = [c for c in cuts if c["t"] not in dropped]
     if dropped:
         LOG.info("camera: %d survey cuts were one moving shot, dropped (%s)", len(dropped), ", ".join(f"{t:.2f}" for t in sorted(dropped)))
-    return kept, {"asked": len(doubtful), "dropped": sorted(dropped), "errors": errors}
+    return kept, {"asked": len(doubtful), "dropped": sorted(dropped), "errors": errors, "settled_by_pixels": len(settled)}

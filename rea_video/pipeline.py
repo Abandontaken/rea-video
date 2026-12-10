@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,7 +24,7 @@ from .probe import provenance
 from .readings import shot_description, shot_overlay_text  # noqa: F401
 from .motion import element_crops, motion_events, palette, strip_frames
 from .shots import build_track, detect_shots
-from .util import LOG, fmt_time, read_image, read_json, round_floats, write_json
+from .util import LOG, fmt_time, progress, read_image, read_json, round_floats, write_json
 from . import aspects
 from .faces import MIN_AREA, shot_faces
 from .visual import LABEL_SHORT, shot_sheet, storyboard
@@ -180,6 +183,31 @@ STILLS_BATCH_EVERY = 250  # first / last stills come from one decode when shots 
 # runs ~1800 frames a second while a seek costs ~0.07 s even four at a time: one pass wins unless shots are very long)
 
 
+def vlm_cache(out: Path) -> Path:
+    """Where the model's answers are kept: REA_VLM_CACHE_DIR, shared by every run on this machine (an answer is keyed
+    by the exact question, pictures and model, so the same video asked the same way is not paid for twice), else
+    the run's own folder."""
+    shared = os.getenv("REA_VLM_CACHE_DIR", "").strip()
+    return Path(shared).expanduser() if shared else Path(out) / "vlm_cache"
+
+
+_EN_PROMPT_FIELDS = (re.compile(r'\n[ \t]*"(?:video|motion)_prompt_en": "[^"\n]*",'),   # a field followed by another
+                     re.compile(r',\n[ \t]*"(?:video|motion)_prompt_en": "[^"\n]*"'),   # the last field
+                     re.compile(r', "(?:video|motion)_prompt_en": "[^"\n]*"'))           # inline (a take's segments)
+
+
+def without_english_prompts(prompt: str) -> str:
+    """The shot question without the English copies of the replication prompts (REA_PROMPTS_EN=0): shorter answers
+    when only the prompts in the report language are wanted."""
+    for pattern in _EN_PROMPT_FIELDS:
+        prompt = pattern.sub("", prompt)
+    return prompt
+
+
+def english_prompts_wanted() -> bool:
+    return os.getenv("REA_PROMPTS_EN", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
 def decode_fingerprint() -> str:
     """Hash of the code that measures a video (decode, shots, features, audio, packaging). `rea-video eval`
     reuses a stored breakdown only while this is unchanged, so a change to the measuring code cannot hide behind
@@ -197,8 +225,19 @@ def decode_fingerprint() -> str:
     return _DECODE_FP
 
 
+def _sync_rhythm(timeline: dict, cuts: list[dict], shots) -> dict:
+    """Recompute shot-derived rhythm stats after camera.check_cuts() drops false cuts, keeping the change curve."""
+    rh = dict(timeline.get("rhythm") or {})
+    lengths = [round(float(s.duration), 3) for s in shots]
+    dur = float(shots[-1].end) if shots else 0.0
+    rh["shot_lengths"] = lengths
+    rh["mean_shot_s"] = round(float(np.mean(lengths)), 3) if lengths else 0.0
+    rh["cuts_per_min"] = round(len(cuts) / dur * 60, 1) if dur else 0.0
+    return rh
+
+
 def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, whole_vlm: bool = True,
-              ocr: bool = True, workers: int = 3, engine: str | None = None, max_shots_vlm: int = 60,
+              ocr: bool = True, workers: int = 6, engine: str | None = None, max_shots_vlm: int = 60,
               platform_meta: dict | None = None, stems: bool = True, memory: bool = True, packaging: bool = True, asr: bool = True,
               lang: str = "zh", speakers: bool = True, survey: bool = True, moments: bool = True) -> dict:
     lang = set_lang(lang)
@@ -220,28 +259,32 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
     timeline = load_timeline(out, video, info)
     vlm_client = None  # one client for the survey and the shot pass: a model found down stays skipped
     if (timeline is None or "keyframes" not in timeline) and use_vlm and survey:
-        vlm_client = make_client(out / "vlm_cache")
+        vlm_client = make_client(vlm_cache(out))
         if vlm_client is not None:
+            progress(out, "survey")
             try:
                 got = run_survey(video, out, track, shots, info, asker=vlm_asker(vlm_client, prompt_lang_note()), workers=workers)
                 LOG.info("survey: %s", {k: got.get(k) for k in ("status", "rounds", "shots", "keyframes")})
                 timeline = load_timeline(out, video, info)
             except Exception as exc:  # noqa: BLE001  the cut detector's shots still stand
                 LOG.warning("survey with the VLM failed: %s", str(exc)[:160])
+    cuts: list[dict] = []
     cut_check: dict = {}
     if timeline is not None:
         from .shots import shots_from_cuts
         from .vlm import make_video_reader
 
         cuts = timeline["cuts"]
-        watcher = make_video_reader(out / "vlm_cache") if use_vlm else None
+        watcher = make_video_reader(vlm_cache(out)) if use_vlm else None
         if watcher is not None:
             from . import camera
 
-            cuts, cut_check = camera.check_cuts(watcher, video, cuts, info.duration, out)
+            progress(out, "cut_check")
+            cuts, cut_check = camera.check_cuts(watcher, video, cuts, info.duration, out, workers=workers, track=track)
         shots = shots_from_cuts(track, shots, cuts)
         LOG.info("survey: %d shots after the overview and closer looks", len(shots))
     keyframes = (timeline or {}).get("keyframes") or {}
+    progress(out, "local")
     marks = [s.t(b) for s in shots for b in s.beats]
     audio = analyze_audio(str(video), [s.start for s in shots[1:]], marks) if info.has_audio else {"has_audio": False}
     stems_job = None
@@ -409,7 +452,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
     vlm_info = {"used": False, "requested": use_vlm, "status": "off"}
     whole = None
     if use_vlm:
-        vlm_client = vlm_client or make_client(out / "vlm_cache")
+        vlm_client = vlm_client or make_client(vlm_cache(out))
         if vlm_client is None:
             LOG.warning("--vlm requested but no VLM config found (GEMINI_API_KEY / REA_VLM_*); continuing without it")
             vlm_info = {"used": False, "requested": True, "status": "not_configured", "error": "no_config"}
@@ -436,6 +479,8 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 if client.media in ("both", "video"):
                     prompt += SOUND_NOTE if spoken else SILENT_NOTE
                 prompt += prompt_lang_note()
+                if not english_prompts_wanted():
+                    prompt = without_english_prompts(prompt)
                 fallback = None
                 try:
                     if client.media in ("both", "video"):  # a clip that fails to encode costs this unit its video, not the run
@@ -472,22 +517,50 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             import contextvars
 
             units = vlm_units(shot_records, max_shots_vlm)
-            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-                for fut in [pool.submit(contextvars.copy_context().run, run_unit, u) for u in units]:
-                    fut.result()
-            if whole_vlm:
-                try:
-                    raw_whole, vlm_info["whole_media"] = ask_whole(client, video, info.duration, shot_records, out)
-                    whole = normalize_whole(raw_whole)
-                except Exception as exc:
-                    vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
+            from . import camera
             from .vlm import make_video_reader
 
-            watcher = make_video_reader(out / "vlm_cache")
-            if watcher is not None:
-                from . import camera
+            # The camera's path stays a read of its own: asked inside the shot read it came back with about half
+            # the detail (fewer moves, rolls missed).
+            watcher = make_video_reader(vlm_cache(out))
 
-                vlm_info["camera"] = {**camera.read_paths(watcher, video, shot_records, out), "cut_check": cut_check}
+            # The shots, the whole video and the camera paths are read independently of one another: all in one
+            # pool, the long whole-video read first, so none waits for another pass to end.
+            reads: list = []
+            got_whole: dict = {}
+            if whole_vlm:
+                def run_whole() -> None:
+                    try:
+                        got_whole["raw"], vlm_info["whole_media"] = ask_whole(client, video, info.duration, shot_records, out)
+                    except Exception as exc:
+                        vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
+                reads.append(run_whole)
+            reads += [lambda u=u: run_unit(u) for u in units]
+            camera_summary = None
+            if watcher is not None:
+                camera_tasks, camera_summary = camera.path_tasks(watcher, video, shot_records, out)
+                reads += camera_tasks
+            done, done_lock = [0], threading.Lock()
+            progress(out, "look", 0, len(reads))
+
+            def counted(task) -> None:
+                try:
+                    task()
+                finally:
+                    with done_lock:
+                        done[0] += 1
+                        progress(out, "look", done[0], len(reads))
+
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                for fut in [pool.submit(contextvars.copy_context().run, counted, t) for t in reads]:
+                    fut.result()
+            if "raw" in got_whole:
+                try:
+                    whole = normalize_whole(got_whole["raw"])
+                except Exception as exc:
+                    vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
+            if camera_summary is not None:
+                vlm_info["camera"] = {**camera_summary(), "cut_check": cut_check}
             asked = [r for u in units for r in u]
             ok_shots = sum(1 for r in asked if r.get("vlm"))
             vlm_info.update(ok_shots=ok_shots, asked_shots=len(asked), total_shots=len(shot_records), calls=len(units), whole_ok=whole is not None)
@@ -540,6 +613,11 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                     ln["prosody"] = m
         except Exception as exc:  # noqa: BLE001  an extra: the breakdown goes on without it
             LOG.warning("line delivery measure failed: %s", str(exc)[:160])
+    survey_rhythm = (
+        _sync_rhythm(timeline, cuts, shots)
+        if timeline is not None and len(cuts) != len(timeline.get("cuts") or [])
+        else (timeline["rhythm"] if timeline is not None else None)
+    )
     breakdown = {
         "schema": SCHEMA, "tool": {"name": "rea-video", "version": __version__}, "lang": lang,
         "source": {"path": str(video), "filename": video.name, "sha256_head": _sha256_head(video), "width": info.width,
@@ -553,9 +631,9 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
         "stems": {k: (Path(v).name if k in ("original", "vocals", "music") else v) for k, v in stem_info.items()},
         "speech": heard,
         "speakers": who,
-        **({"rhythm": timeline["rhythm"], "survey": {"rounds": timeline.get("rounds"), "shots_estimate": timeline.get("shots_estimate"),
-                                                      "cuts": timeline["cuts"], "busy": timeline.get("busy", []),
-                                                      **({"scenes": timeline["scene_names"]} if timeline.get("scene_names") else {})}} if timeline else {}),
+        **({"rhythm": survey_rhythm, "survey": {"rounds": timeline.get("rounds"), "shots_estimate": timeline.get("shots_estimate"),
+                                                "cuts": cuts, "busy": timeline.get("busy", []),
+                                                **({"scenes": timeline["scene_names"]} if timeline.get("scene_names") else {})}} if timeline else {}),
         "per_clip_audio": per_clip_audio(str(video), [s.start for s in shots[1:]], info.duration) if info.has_audio else {},
     }
     if pack is not None:
@@ -583,6 +661,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             breakdown["layer_scenes"] = {"file": "frames/scenes.json", "count": len(sc["scenes"])}
         except Exception as exc:  # noqa: BLE001
             LOG.warning("scene frames skipped (%s: %s); rerun with `rea-video frames %s`", type(exc).__name__, exc, out)
+    progress(out, "finish")
     finalize(breakdown, out, engine=engine)
     LOG.info("done in %.1fs -> %s", time.time() - t0, out)
     return breakdown
