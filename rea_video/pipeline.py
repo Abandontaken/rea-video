@@ -29,7 +29,7 @@ from . import aspects
 from .faces import MIN_AREA, shot_faces
 from .visual import LABEL_SHORT, shot_sheet, storyboard
 from .i18n import T, join, semi, set_lang
-from .vlm import make_client, SHOT_PROMPT, SILENT_NOTE, SOUND_NOTE, TAKE_NOTE, WHOLE_FRAMES_NOTE, WHOLE_MAX_SHEETS, WHOLE_PROMPT, WHOLE_SOUND_KEYS, normalize_shot_result, normalize_whole, prompt_lang_note, shot_hints, take_results, vlm_note
+from .vlm import make_client, max_tokens_ceiling, SHOT_PROMPT, SILENT_NOTE, SOUND_NOTE, TAKE_NOTE, WHOLE_FRAMES_NOTE, WHOLE_MAX_SHEETS, WHOLE_PROMPT, WHOLE_SOUND_KEYS, normalize_shot_result, normalize_whole, prompt_lang_note, shot_hints, take_results, vlm_note
 
 
 def _sha256_head(path: Path, limit: int = 64 << 20) -> str:
@@ -111,7 +111,7 @@ def ask_whole(client, video: Path, duration: float, shot_records: list[dict], ou
     prompt = WHOLE_PROMPT.format(shots=", ".join(f"{r['start']:.2f}" for r in shot_records))
     # a long video has more lines, effects and segments to list: a fixed budget cut
     # the answer off mid-JSON and the whole pass was paid for and lost
-    budget = int(min(16000, max(6000, 2000 + 100 * duration)))
+    budget = int(min(max_tokens_ceiling(), max(6000, 2000 + 100 * duration)))
 
     def with_sheets() -> dict:
         picked = whole_sheets(shot_records, out)

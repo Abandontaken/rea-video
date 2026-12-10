@@ -10,7 +10,8 @@ REA_VLM_VIDEO_PART = image_url | video_url  (how a clip is attached; unset: imag
                      itself when the endpoint refuses the first form, as DashScope does)
 REA_VLM_REASONING_EFFORT = low | medium | high  (passed through when set; thinking models answer these prompts
                      several times faster and cheaper on low)
-REA_VLM_MAX_TOKENS = how far max_tokens may be raised when an answer is cut off (default 16000; Gemini too):
+REA_VLM_INITIAL_TOKENS = the starting max_tokens for a VLM call (default 4096; a ceiling caps it)
+REA_VLM_MAX_TOKENS = how far max_tokens may be raised when an answer is cut off (default 16384; Gemini too):
                      thinking models spend part of the budget reasoning, so a reply can stop mid-JSON; it is asked
                      again with double the budget, up to this ceiling
 With REA_VLM_MEDIA=frames the whole-video pass sends one frame sheet per shot instead of a clip; with "both" it falls
@@ -46,7 +47,7 @@ class VLMConfig:
     media: str = "both"
     video_part: str = ""  # "" = find out: image_url first, video_url if that is refused
     reasoning_effort: str = ""
-    max_tokens_ceiling: int = 16000  # REA_VLM_MAX_TOKENS: how far a cut-off answer's budget may be raised
+    max_tokens_ceiling: int = 16384  # REA_VLM_MAX_TOKENS: how far a cut-off answer's budget may be raised
 
     @classmethod
     def from_env(cls) -> "VLMConfig | None":
@@ -94,13 +95,26 @@ def _video_part_from_env() -> str:
 def max_tokens_ceiling() -> int:
     """REA_VLM_MAX_TOKENS: how far an answer cut off at max_tokens may have its budget raised (both readers)."""
     var = "REA_VLM_MAX_TOKENS"
-    raw = os.getenv(var, "16000")
+    raw = os.getenv(var, "16384")
     try:
         value = int(raw)
     except (TypeError, ValueError):
         raise ValueError(f"{var} must be a whole number of tokens, got {raw!r}") from None
     if value < 1000:
         raise ValueError(f"{var} must be at least 1000, got {raw!r}")
+    return value
+
+
+def initial_max_tokens() -> int:
+    """REA_VLM_INITIAL_TOKENS: the starting max_tokens of a VLM call, before any cut-off doubling (both readers)."""
+    var = "REA_VLM_INITIAL_TOKENS"
+    raw = os.getenv(var, "4096")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{var} must be a whole number of tokens, got {raw!r}") from None
+    if value < 256:
+        raise ValueError(f"{var} must be at least 256, got {raw!r}")
     return value
 
 
