@@ -225,6 +225,17 @@ def decode_fingerprint() -> str:
     return _DECODE_FP
 
 
+def _sync_rhythm(timeline: dict, cuts: list[dict], shots) -> dict:
+    """Recompute shot-derived rhythm stats after camera.check_cuts() drops false cuts, keeping the change curve."""
+    rh = dict(timeline.get("rhythm") or {})
+    lengths = [round(float(s.duration), 3) for s in shots]
+    dur = float(shots[-1].end) if shots else 0.0
+    rh["shot_lengths"] = lengths
+    rh["mean_shot_s"] = round(float(np.mean(lengths)), 3) if lengths else 0.0
+    rh["cuts_per_min"] = round(len(cuts) / dur * 60, 1) if dur else 0.0
+    return rh
+
+
 def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, whole_vlm: bool = True,
               ocr: bool = True, workers: int = 6, engine: str | None = None, max_shots_vlm: int = 60,
               platform_meta: dict | None = None, stems: bool = True, memory: bool = True, packaging: bool = True, asr: bool = True,
@@ -257,6 +268,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 timeline = load_timeline(out, video, info)
             except Exception as exc:  # noqa: BLE001  the cut detector's shots still stand
                 LOG.warning("survey with the VLM failed: %s", str(exc)[:160])
+    cuts: list[dict] = []
     cut_check: dict = {}
     if timeline is not None:
         from .shots import shots_from_cuts
@@ -601,6 +613,11 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                     ln["prosody"] = m
         except Exception as exc:  # noqa: BLE001  an extra: the breakdown goes on without it
             LOG.warning("line delivery measure failed: %s", str(exc)[:160])
+    survey_rhythm = (
+        _sync_rhythm(timeline, cuts, shots)
+        if timeline is not None and len(cuts) != len(timeline.get("cuts") or [])
+        else (timeline["rhythm"] if timeline is not None else None)
+    )
     breakdown = {
         "schema": SCHEMA, "tool": {"name": "rea-video", "version": __version__}, "lang": lang,
         "source": {"path": str(video), "filename": video.name, "sha256_head": _sha256_head(video), "width": info.width,
@@ -614,9 +631,9 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
         "stems": {k: (Path(v).name if k in ("original", "vocals", "music") else v) for k, v in stem_info.items()},
         "speech": heard,
         "speakers": who,
-        **({"rhythm": timeline["rhythm"], "survey": {"rounds": timeline.get("rounds"), "shots_estimate": timeline.get("shots_estimate"),
-                                                      "cuts": timeline["cuts"], "busy": timeline.get("busy", []),
-                                                      **({"scenes": timeline["scene_names"]} if timeline.get("scene_names") else {})}} if timeline else {}),
+        **({"rhythm": survey_rhythm, "survey": {"rounds": timeline.get("rounds"), "shots_estimate": timeline.get("shots_estimate"),
+                                                "cuts": cuts, "busy": timeline.get("busy", []),
+                                                **({"scenes": timeline["scene_names"]} if timeline.get("scene_names") else {})}} if timeline else {}),
         "per_clip_audio": per_clip_audio(str(video), [s.start for s in shots[1:]], info.duration) if info.has_audio else {},
     }
     if pack is not None:
