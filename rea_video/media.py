@@ -314,8 +314,9 @@ def cut_clip(path: str | Path, start: float, duration: float, out_path: str | Pa
              audio: bool = False, crf: int = 28) -> Path:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    even_width = f"max(2,trunc(min({width},iw)/2)*2)"
     cmd = ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(start, 0):.4f}", "-i", str(path), "-t", f"{duration:.4f}",
-           "-vf", f"scale='min({width},iw)':-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p"]
+           "-vf", f"scale='{even_width}':-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p"]
     cmd += ["-c:a", "aac", "-b:a", "64k"] if audio else ["-an"]
     cmd += ["-movflags", "+faststart", str(out_path)]
     _run_ffmpeg(cmd, f"clip {start:.2f}s +{duration:.2f}s")
