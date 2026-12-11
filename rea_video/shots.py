@@ -288,7 +288,12 @@ def detect_shots(track: FrameTrack, min_shot_s: float = 0.35, cut_threshold: flo
         elif kept and boundaries[b][1] > boundaries[prev][1] and b - (kept[-2] if len(kept) > 1 else 0) >= short_len:
             kept[-1] = b
     if kept and n - kept[-1] < min_len:
-        kept.pop()  # a short tail joins the last shot
+        # a short tail survives under the same test as a short insert above: at least short_len frames after a
+        # clean hard cut, with no transition frames inside (a held end card, a logo sting). Otherwise it joins the last shot.
+        tail_held = (n - kept[-1] >= short_len and _clean_cut(boundaries, kept[-1])
+                     and float(track.changed[kept[-1] + 1:n].max(initial=0.0)) < 0.3)
+        if not tail_held:
+            kept.pop()  # a short tail joins the last shot
     shots: list[Shot] = []
     start, trans, bscore = 0, "start", 0.0
     for b in kept + [n]:

@@ -32,6 +32,20 @@ PROMPT = """这个视频是原片一个镜头放慢 {slow:g} 倍后的样子（�
 只输出 JSON：{{"one_take": true/false, "segments": [{{"start": 0, "end": 0, "move": "…", "detail": "…", "speed": "…", "from": "景别/角度", "to": "景别/角度"}}], "path_en": "…"}}"""
 
 
+def _strip(video: Path, t: float, out: Path) -> Path:
+    """STRIP_FRAMES frames around ``t`` side by side, left to right."""
+    if out.is_file():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    start = max(0.0, t - STRIP_FRAMES / 2 / STRIP_FPS)
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{STRIP_FRAMES / STRIP_FPS:.3f}",
+                    "-i", str(video), "-vf", f"fps={STRIP_FPS:g},scale=240:-2,tile={STRIP_FRAMES}x1", "-frames:v", "1",
+                    "-y", str(out)], capture_output=True, check=True)
+    if not out.is_file():
+        raise RuntimeError(f"no frames around {t:.2f}s")
+    return out
+
+
 def _slowed(video: Path, start: float, end: float, out: Path) -> Path:
     if not out.is_file():
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -100,9 +114,14 @@ def read_paths(reader, video: Path, shots: list[dict], out: Path, workers: int =
     return summary()
 
 
-CUT_PROMPT = """这个视频是原片一段放慢 {slow:g} 倍后的样子（共 {seconds:.1f} 秒）。看图片的人怀疑下面这些时间点（放慢后视频里的秒数）有切镜：{points}。
-逐个判断：那里是真的切镜/转场（画面换成另一个机位或另一场戏，中间没有连续的过渡），还是同一个镜头里摄像机在快速运动（推拉、环绕、甩镜、升降），画面连续变过去的。快速运镜会让前后两帧差很多，但中间是连着的，不算切镜。
-只输出 JSON：{{"points": [{{"t": 秒数, "cut": true/false, "why": "一句话"}}]}}"""
+CUT_PROMPT = """看图片的人怀疑原片里有 {n} 处切镜。每张图是一处：从左到右是这一处前后连着的 {frames} 帧，相邻两帧隔 {gap:.3f} 秒，图 k 是第 k 处。
+逐张判断：是不是有相邻两帧之间画面整个换掉了（换了机位、景别、场景或主体，前一帧的画面在后一帧里接不上），那是切镜；
+画面是连着变过去的就不是：快速运镜（推拉、环绕、甩镜）、东西飞进飞出、特效或光效浮现、图形和字幕出现或变了、人或物在动。
+叠化、闪白这类转场也算切镜。
+只输出 JSON：{{"points": [{{"k": 图的序号, "cut": true/false, "why": "一句话"}}]}}"""
+STRIP_FRAMES = 6
+STRIPS_PER_CALL = 8
+STRIP_FPS = 15.0
 CUT_PAD = 1.5
 CUT_SPAN = 8.0
 
@@ -129,6 +148,55 @@ def hard_cut(track, frame: int) -> bool:
     return float(diffs[peak]) >= HARD_CHANGE and float(diffs[peak]) >= HARD_RATIO * max(usual, 0.004)
 
 
+COVER_CUT = 0.9     # share of the frame that jumps at a cut: nearly all of it
+COVER_PART = 0.5    # below this only a part of the frame changed
+KEEP_CUT = 0.2      # at a cut, no more than this share of the frame before is seen again in the next frames
+STEP_SUDDEN = 3.0   # a part of the frame that jumps at once (its change over the usual change) may be a jump cut
+
+
+def _grid_changed(a, b, grid: int = 6, level: float = 18.0) -> float:
+    """Share of a grid's cells whose mean change between two frames is past ``level`` (0..255)."""
+    d = np.abs(a.astype(np.float32) - b.astype(np.float32)).mean(axis=2)
+    h, w = d.shape
+    cells = [d[y * h // grid:(y + 1) * h // grid, x * w // grid:(x + 1) * w // grid].mean() for y in range(grid) for x in range(grid)]
+    return float(np.mean(np.array(cells) > level))
+
+
+def pixel_verdicts(video: Path, cuts: list[dict]) -> dict[float, bool]:
+    """Cut (True) or not (False) for the points the pixels settle, from the frames right around each one; points left
+    out are for a reader to look at."""
+    import cv2
+
+    out: dict[float, bool] = {}
+    cap = cv2.VideoCapture(str(video))
+    try:
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        for cut in cuts:
+            first = max(0, int(round(cut["t"] * fps)) - 12)
+            cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+            frames = []
+            for _ in range(25):
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                frames.append(cv2.resize(frame, (192, 108), interpolation=cv2.INTER_AREA))
+            if len(frames) < 20:
+                continue
+            gray = [f.mean(axis=2) for f in frames]
+            steps = [0.0] + [float(np.abs(gray[i] - gray[i - 1]).mean()) / 255 for i in range(1, len(gray))]
+            k = max(range(8, 17), key=lambda i: steps[i])  # the frame the change lands on, near the point
+            usual = float(np.median([steps[i] for i in range(4, min(len(steps), 21)) if abs(i - k) > 1])) or 0.004
+            cover = _grid_changed(frames[k - 1], frames[k])
+            keep = 1 - min(_grid_changed(frames[k - 2], frames[j]) for j in range(k + 1, min(len(frames), k + 9)))
+            if cover >= COVER_CUT and keep <= KEEP_CUT:
+                out[cut["t"]] = True
+            elif cover < COVER_PART and steps[k] / max(usual, 0.004) < STEP_SUDDEN:
+                out[cut["t"]] = False
+    finally:
+        cap.release()
+    return out
+
+
 def check_cuts(reader, video: Path, cuts: list[dict], duration: float, out: Path, workers: int = 3,
                track=None) -> tuple[list[dict], dict]:
     """Survey cuts that only a look at stills found, checked by a reader that watches the clip around them.
@@ -139,41 +207,71 @@ def check_cuts(reader, video: Path, cuts: list[dict], duration: float, out: Path
     doubtful = [c for c in cuts if c.get("by") != "tool" and c.get("kind", "cut") == "cut"]
     settled = [c for c in doubtful if track is not None and "frame" in c and hard_cut(track, int(c["frame"]))]
     doubtful = [c for c in doubtful if c not in settled]
+    # What the pixels around each point settle without asking: the whole frame replaced and not coming back is a
+    # cut; a small part of it changing at an ordinary pace (a caption, a fly-in, an effect over a kept background)
+    # is not. Only the rest, a part of the frame jumping at once or most of it changing, goes to the reader.
+    by_pixels = pixel_verdicts(video, doubtful)
+    settled += [c for c in doubtful if by_pixels.get(c["t"]) is True]
+    not_cuts = [c["t"] for c in doubtful if by_pixels.get(c["t"]) is False]
+    doubtful = [c for c in doubtful if c["t"] not in by_pixels]
     if not doubtful:
-        return cuts, {"asked": 0, "dropped": [], "settled_by_pixels": len(settled)}
-    groups: list[list[dict]] = []
-    for cut in sorted(doubtful, key=lambda c: c["t"]):
-        if groups and cut["t"] + CUT_PAD - (groups[-1][0]["t"] - CUT_PAD) <= CUT_SPAN:
-            groups[-1].append(cut)
-        else:
-            groups.append([cut])
+        kept = [c for c in cuts if c["t"] not in not_cuts]
+        return kept, {"asked": 0, "dropped": sorted(not_cuts), "settled_by_pixels": len(settled), "dropped_by_pixels": len(not_cuts)}
+    # each point is its own strip of frames, so any points can share a question: a few strips to a call
+    ordered = sorted(doubtful, key=lambda c: c["t"])
+    groups = [ordered[i:i + STRIPS_PER_CALL] for i in range(0, len(ordered), STRIPS_PER_CALL)]
     dropped: list[float] = []
     errors: list[str] = []
 
     def one(group: list[dict]) -> None:
-        a, b = max(0.0, group[0]["t"] - CUT_PAD), min(duration, group[-1]["t"] + CUT_PAD)
-        tag = hashlib.sha1(f"{video.resolve()}:cuts:{a:.3f}:{b:.3f}".encode()).hexdigest()[:10]
-        clip = _slowed(video, a, b, out / "camera" / f"cuts_{tag}.mp4")
-        points = "、".join(f"{(c['t'] - a) * SLOW:.1f}" for c in group)
+        tag = hashlib.sha1(f"{video.resolve()}:cuts:{group[0]['t']:.3f}:{group[-1]['t']:.3f}".encode()).hexdigest()[:10]
+        # The frames right at each point, one after another: a reader that is handed a clip sees it a frame a second
+        # or eight frames in all, never the two frames the cut is between, so a move, a fly-in or a caption change
+        # looked like a cut one time and not the next.
         try:
-            raw = reader.ask_json(CUT_PROMPT.format(slow=SLOW, seconds=(b - a) * SLOW, points=points), [(clip, "video/mp4")])
+            strips = [(_strip(video, c["t"], out / "camera" / f"cutstrip_{tag}_{k}.jpg"), "image/jpeg")
+                      for k, c in enumerate(group, start=1)]
         except Exception as exc:  # noqa: BLE001  unchecked cuts stand
             errors.append(str(exc)[:160])
             return
-        for item in (raw or {}).get("points") or []:
+        prompt = CUT_PROMPT.format(n=len(group), frames=STRIP_FRAMES, gap=1 / STRIP_FPS)
+
+        def verdicts(look: int) -> dict[float, bool] | None:
+            """One look's answer: each cut of the group, a cut or not (unanswered ones left out)."""
             try:
-                t = a + float(item.get("t")) / SLOW
-            except (TypeError, ValueError, AttributeError):
-                continue
-            if item.get("cut") is False:
-                near = min(group, key=lambda c: abs(c["t"] - t))
-                if abs(near["t"] - t) <= 0.4:
-                    dropped.append(near["t"])
+                # each look is its own question, so a cached answer is not counted twice
+                raw = reader.ask_json(prompt + (f"\n（第 {look} 次独立核对）" if look > 1 else ""), strips)
+            except Exception as exc:  # noqa: BLE001  unchecked cuts stand
+                errors.append(str(exc)[:160])
+                return None
+            said: dict[float, bool] = {}
+            for item in (raw or {}).get("points") or []:
+                try:
+                    k = int(item.get("k"))
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                if 1 <= k <= len(group) and isinstance(item.get("cut"), bool):
+                    said[group[k - 1]["t"]] = item["cut"]
+            return said
+
+        # A close call is a coin toss on one look, and the same video then cut differently from one run to the
+        # next: a cut is dropped only when most of up to three looks say it is not one.
+        looks = [v for v in (verdicts(1), verdicts(2)) if v is not None]
+        if len(looks) == 2 and any(looks[0].get(c["t"]) != looks[1].get(c["t"]) for c in group):
+            third = verdicts(3)
+            if third is not None:
+                looks.append(third)
+        for cut in group:
+            votes = [look[cut["t"]] for look in looks if cut["t"] in look]
+            if votes and votes.count(False) * 2 > len(looks):
+                dropped.append(cut["t"])
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for fut in [pool.submit(contextvars.copy_context().run, one, g) for g in groups]:
             fut.result()
+    dropped += not_cuts
     kept = [c for c in cuts if c["t"] not in dropped]
     if dropped:
         LOG.info("camera: %d survey cuts were one moving shot, dropped (%s)", len(dropped), ", ".join(f"{t:.2f}" for t in sorted(dropped)))
-    return kept, {"asked": len(doubtful), "dropped": sorted(dropped), "errors": errors, "settled_by_pixels": len(settled)}
+    return kept, {"asked": len(doubtful), "dropped": sorted(dropped), "errors": errors, "settled_by_pixels": len(settled),
+                  "dropped_by_pixels": len(not_cuts)}

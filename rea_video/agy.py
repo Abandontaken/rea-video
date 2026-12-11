@@ -2,8 +2,8 @@
 
 An OpenAI-compatible gateway may accept a clip and silently pass the model a still instead, so camera moves and
 actions come back as "fixed". `agy` opens the files itself (its read_file tool hands the model a video as frames, one
-a second), so the model really watches the clip. It does not hear it: answers about sound are left to the measured
-audio (``hears_sound``).
+a second), so the model really watches the clip, and it hears the clip's sound too (``hears_sound``): it writes down the
+lines, tells the voices apart and matches them to the mouth that moves.
 
 Turn it on with REA_VLM_VIDEO_READER=agy. REA_AGY_MODEL picks the model (default gemini-4-neon-low),
 REA_AGY_BIN the binary, REA_AGY_CONCURRENCY how many run at once (default 3), REA_AGY_TIMEOUT seconds per answer.
@@ -40,7 +40,7 @@ class AgyClient:
     """ask_json(prompt, media) like VLMClient; media = [(path, mime)], images and video/mp4 clips."""
 
     media = "both"
-    hears_sound = False
+    hears_sound = True  # a clip's sound reaches the model: it writes the lines heard and who says them
 
     def __init__(self, cache_dir: Path | None = None):
         self.bin = binary()

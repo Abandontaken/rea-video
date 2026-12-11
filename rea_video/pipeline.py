@@ -86,6 +86,20 @@ def whole_sheets(shot_records: list[dict], out: Path, limit: int = WHOLE_MAX_SHE
     return [have[int(i * step)] for i in range(limit)]
 
 
+def whole_reader(client, cache_dir: Path | None = None):
+    """The reader of the whole-video pass: REA_VLM_WHOLE_READER=agy names one that watches and hears the whole
+    clip (story, who says which line, how it is said), for a shot reader that only sees frames; else the shot reader."""
+    name = os.getenv("REA_VLM_WHOLE_READER", "").strip().lower()
+    if name == "agy":
+        try:
+            from .agy import AgyClient
+
+            return AgyClient(cache_dir)
+        except Exception as exc:  # noqa: BLE001  not installed: the shot reader reads the whole video
+            LOG.warning("whole reader agy unavailable (%s); the shot reader reads the whole video", str(exc)[:120])
+    return client
+
+
 def ask_whole(client, video: Path, duration: float, shot_records: list[dict], out: Path) -> tuple[dict, str]:
     """The whole-video VLM pass: (raw answer, what it was given: "clip" / "clip_silent" (watched, not heard) / "frames" /
     "frames_fallback").
@@ -529,11 +543,17 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             reads: list = []
             got_whole: dict = {}
             if whole_vlm:
+                listener = whole_reader(client, vlm_cache(out))
+
                 def run_whole() -> None:
-                    try:
-                        got_whole["raw"], vlm_info["whole_media"] = ask_whole(client, video, info.duration, shot_records, out)
-                    except Exception as exc:
-                        vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
+                    # the whole video is read by a reader that hears it when one is named; the shot reader otherwise
+                    for reader in dict.fromkeys([listener, client]):
+                        try:
+                            got_whole["raw"], vlm_info["whole_media"] = ask_whole(reader, video, info.duration, shot_records, out)
+                            vlm_info["whole_model"] = reader.describe()
+                            return
+                        except Exception as exc:
+                            vlm_info["errors"].append(f"whole: {str(exc)[:160]}")
                 reads.append(run_whole)
             reads += [lambda u=u: run_unit(u) for u in units]
             camera_summary = None
