@@ -160,24 +160,46 @@ def scaled_size(info: VideoInfo, width: int) -> tuple[int, int]:
     return width, max(2, height)
 
 
-def frame_times(path: str | Path, n: int, fps: float) -> np.ndarray | None:
-    """Real timestamps (s, from 0) of the n frames iter_frames passes through, read from packet pts
-    (no decoding). None when they match frame / fps to within half a frame (constant frame rate; the
-    caller keeps index / fps) or when the packet count does not line up with the decoded frames."""
-    if n < 2 or fps <= 0:
-        return None
+def frame_timing(path: str | Path, n: int, fps: float) -> tuple[np.ndarray | None, float | None]:
+    """Return frame timestamps and the last frame's end, relative to the first packet PTS.
+
+    Use packet timing only when it lines up with the decoded frame count. Constant-rate
+    frame starts can still use index / fps; the final displayed frame may last longer.
+    """
+    if n < 1 or fps <= 0:
+        return None, None
     try:
-        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
-                              "-of", "csv=p=0", str(path)], capture_output=True, text=True, encoding="utf-8", timeout=120).stdout
-        pts = sorted(float(x.strip().rstrip(",")) for x in out.split() if x.strip().rstrip(",") not in ("", "N/A"))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    if len(pts) != n:
-        return None
-    t = np.asarray(pts) - pts[0]
-    if np.max(np.abs(t - np.arange(n) / fps)) <= 0.5 / fps:
-        return None
-    return t
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                              "-show_entries", "packet=pts_time,duration_time", "-of", "json", str(path)],
+                             check=True, capture_output=True, text=True, encoding="utf-8", timeout=120).stdout
+        packets = json.loads(out).get("packets", [])
+        if len(packets) != n:
+            return None, None
+        ordered = sorted(((float(p["pts_time"]), p) for p in packets), key=lambda row: row[0])
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return None, None
+    t = np.asarray([pts for pts, _ in ordered])
+    if not np.all(np.isfinite(t)):
+        return None, None
+    t -= t[0]
+
+    last_end = None
+    # Reordered presentation timestamps are fine; duplicate timestamps make it
+    # ambiguous which packet duration belongs to the final displayed frame.
+    if np.all(np.diff(t) > 0):
+        try:
+            hold = float(ordered[-1][1].get("duration_time"))
+            if np.isfinite(hold) and hold > 0:
+                last_end = float(t[-1] + hold)
+        except (TypeError, ValueError):
+            pass
+    times = None if np.max(np.abs(t - np.arange(n) / fps)) <= 0.5 / fps else t
+    return times, last_end
+
+
+def frame_times(path: str | Path, n: int, fps: float) -> np.ndarray | None:
+    """Return variable frame start timestamps, or None when index / fps is sufficient."""
+    return frame_timing(path, n, fps)[0]
 
 
 def iter_frames(

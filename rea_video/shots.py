@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .media import VideoInfo, frame_times, iter_frames
+from .media import VideoInfo, frame_timing, iter_frames
 from .transitions import block_diff as _block_diff, crop_box, find_gradual, motion_explains as _motion_explains, resolve, same_structure
 
 THUMB_W = 96
@@ -38,7 +38,8 @@ class FrameTrack:
     thumbs: list[np.ndarray] = field(repr=False, default_factory=list)  # small gray thumbs, uint8 (for dissolve check)
     hists: list[np.ndarray] = field(repr=False, default_factory=list)
     times: np.ndarray | None = field(repr=False, default=None)  # per-frame pts (s) for variable frame rate; None = i / fps
-    duration: float = 0.0      # container length (s); 0 = unknown
+    duration: float = 0.0      # video length (s); 0 = unknown
+    last_frame_end: float | None = None  # measured packet end, not cadence extrapolation
 
     @property
     def n(self) -> int:
@@ -60,6 +61,8 @@ class Shot:
     # how this shot is entered: {"type", "start_frame", "end_frame", "direction"?, "via"?, "mode"?} (transitions.py)
     transition: dict = field(default_factory=dict)
 
+    last_frame_end: float | None = None
+
     def t(self, frame: int) -> float:
         """Time of a frame index. Variable-frame-rate video uses the real pts; past the last frame,
         one median frame interval after it."""
@@ -76,7 +79,7 @@ class Shot:
 
     @property
     def end(self) -> float:
-        t = self.t(self.end_frame)
+        t = self.last_frame_end if self.last_frame_end is not None else self.t(self.end_frame)
         return min(t, self.media_end) if self.media_end else t
 
     @property
@@ -139,9 +142,14 @@ def build_track(path: str, info: VideoInfo) -> FrameTrack:
         hists.append(h)
         prev_h, prev_g, prev_c = h, g, bgr.astype(np.float32)
     fps = info.fps if info.fps > 0 else 30.0
+    times, last_frame_end = frame_timing(path, len(luma), fps)
+    # ffmpeg auto-selects the decoder stream; v:0 timing is unambiguous only
+    # with one video stream (including any attached pictures).
+    if sum(stream.get("codec_type") == "video" for stream in info.raw.get("streams", [])) != 1:
+        last_frame_end = None
     return FrameTrack(fps=fps, hist_dist=np.array(hist_d), pix_diff=np.array(pix_d), changed=np.array(chg), luma=np.array(luma),
-                      thumbs=thumbs, hists=hists, times=frame_times(path, len(luma), fps),
-                      duration=float(info.duration or 0.0))
+                      thumbs=thumbs, hists=hists, times=times,
+                      duration=float(info.duration or 0.0), last_frame_end=last_frame_end)
 
 
 def _local_median(x: np.ndarray, radius: int) -> np.ndarray:
@@ -155,11 +163,13 @@ def _local_median(x: np.ndarray, radius: int) -> np.ndarray:
 
 
 def _tail_inside(shots: list[Shot], track: FrameTrack) -> list[Shot]:
-    """The last shot never ends past the file. Its end is extrapolated one median frame interval past the last
-    frame's pts, so footage whose tail timestamps carry a gap lands beyond the container length: 902 frames at
-    30 fps in a 30.067 s file, last pts 30.133, last shot end 30.167 — the report then reads 27.4-30.2 s."""
-    if shots and track.duration > 0.0 and shots[-1].end > track.duration:
-        shots[-1].media_end = track.duration
+    """Use measured tail timing when available, but never end past the file."""
+    if shots:
+        last = shots[-1]
+        if track.last_frame_end is not None and track.last_frame_end > last.start:
+            last.last_frame_end = track.last_frame_end
+        if track.duration > 0.0 and last.end > track.duration:
+            last.media_end = track.duration
     return shots
 
 
