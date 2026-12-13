@@ -246,9 +246,12 @@ def cmd_apply_review(args) -> int:
     print(f"VLM: {b['summary']['vlm']}")
     if log.get("packaging"):
         print(U("已并入包装复核：", "Merged packaging review: ") + ", ".join(f"{k} {n}" for k, n in log["packaging"].items()))
-    if not log["applied"] and not log.get("packaging") and not log["problems"]:
+    if log["video"]:
+        print(U("已并入全片复核：", "Merged whole-video review: ") + ", ".join(log["video"]))
+    merged = bool(log["applied"] or log.get("packaging") or log["video"])
+    if not merged and not log["problems"]:
         print(U("答案文件里没有可并入的镜头（先按 review_tasks.json 填 review_answers.json）", "no shots to merge in the answers file (fill review_answers.json following review_tasks.json first)"))
-    return 0 if log["applied"] or log.get("packaging") else 1
+    return 0 if merged else 1
 
 
 def cmd_stems(args) -> int:
