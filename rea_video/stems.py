@@ -201,18 +201,15 @@ SFX_DIR = "sfx"
 
 
 def cut_sfx(src: str | Path, sfx: list[dict], out_dir: str | Path, limit: int = 60, groups: list[dict] | None = None) -> int:
-    """One short clip per sound effect (out_dir/sfx/sfx_NN.wav), cut from the separated effects track when there
-    is one, else from the original sound, so a reader can hear what each one is before looking for a similar one.
-    Sets e["clip"]; returns how many were written."""
+    """Cut one short clip per sound effect from the provided source into out_dir/sfx/sfx_NN.wav.
+    The caller chooses the separated effects track or the original audio. Sets e["clip"];
+    returns how many were written."""
     import shutil
 
     d = Path(out_dir) / SFX_DIR
     shutil.rmtree(d, ignore_errors=True)
     for e in sfx:
         e.pop("clip", None)
-    fx = Path(out_dir) / "stems" / "effects.wav"
-    if fx.is_file():  # the effect alone, without the voice and music around it
-        src = fx
     if not sfx or not Path(src).is_file():
         return 0
     picks = [(k, sfx[g["rep"]]) for k, g in enumerate(groups, 1)] if groups is not None else list(enumerate(sfx[:limit], 1))

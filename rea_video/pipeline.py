@@ -1318,8 +1318,10 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
         if rec["index"] in told:
             rec["narrative"] = told[rec["index"]]
     breakdown["narrative"] = narrative.beats(breakdown)
-    fx = Path(out) / "stems" / "effects.wav"
-    if fx.is_file():  # effects found on their own separated track replace the onsets picked off the mix
+    fx = out / "stems" / "effects.wav"
+    # A reused output folder can still have a stem from an earlier run.
+    has_effects_stem = bool((breakdown.get("stems") or {}).get("effects")) and fx.is_file()
+    if has_effects_stem:  # effects found on their own separated track replace the onsets picked off the mix
         from .effects import detect as detect_effects
 
         audio["sfx"] = {"events": detect_effects(fx), "source": "effects_stem"}
@@ -1327,8 +1329,8 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     if pack:
         from .packaging import finalize_pack
 
-        finalize_pack(breakdown, out)
-    if fx.is_file():  # the same sound used again is one effect to find, counted
+        finalize_pack(breakdown, out, has_effects_stem=has_effects_stem)
+    if has_effects_stem:  # the same sound used again is one effect to find, counted
         from .effects import group as group_effects
 
         sfx_all = breakdown["audio_plan"].get("sfx_merged", [])
@@ -1454,7 +1456,7 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     from .stems import cut_sfx
 
     plan_a = breakdown.get("audio_plan") or {}
-    cut_sfx(src_path, plan_a.get("sfx_merged", []), out,
+    cut_sfx(fx if has_effects_stem else src_path, plan_a.get("sfx_merged", []), out,
             groups=[g for g in plan_a["sfx_groups"] if not g.get("in_scene")] if "sfx_groups" in plan_a else None)
     write_json(out / "breakdown.json", breakdown, compact=True)
     write_reports(breakdown, out)
