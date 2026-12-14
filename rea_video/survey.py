@@ -1107,10 +1107,14 @@ def load_timeline(out: Path, video: str | Path, info: VideoInfo) -> dict | None:
 # ------------------------------------------------------------------ VLM ------------------------------------------
 
 def vlm_asker(client, lang_note: str = "") -> Asker:
+    from .vlm import initial_max_tokens, max_tokens_ceiling
+
+    budget = min(initial_max_tokens(), max_tokens_ceiling())
+
     def ask(task: dict, images: list[Path]) -> dict:
         q = {k: task[k] for k in ("state", "questions")}
         prompt = (f"{task['instructions']}\n\n{lang_note}\n请求：\n{json.dumps(q, ensure_ascii=False)}\n\n"
                   f"只输出 JSON，形如 {json.dumps(task['answer_template'], ensure_ascii=False)}，gaps 里按 gap 编号填。")
-        got = client.ask_json(prompt, [(p, "image/jpeg") for p in images], max_tokens=2048)
+        got = client.ask_json(prompt, [(p, "image/jpeg") for p in images], max_tokens=budget)
         return got if isinstance(got, dict) else {}
     return ask

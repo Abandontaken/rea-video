@@ -1968,7 +1968,7 @@ def apply_review(pack: dict) -> None:
                                                 "where": str(m.get("where", "")), "confidence": "confirmed", "source": "agent"})
 
 
-def finalize_pack(breakdown: dict, out: Path) -> dict | None:
+def finalize_pack(breakdown: dict, out: Path, *, has_effects_stem: bool = False) -> dict | None:
     from .classify import _same_words
 
     """After shots are labelled and the audio plan exists: SFX alignment, exports, summary lines."""
@@ -1997,8 +1997,8 @@ def finalize_pack(breakdown: dict, out: Path) -> dict | None:
     plan = breakdown.get("audio_plan") or {}
     sfx = plan.get("sfx_merged", [])
     # heard, or looked for on the separated effects track: then a silent track means no effects, not "guess from the mix"
-    has_vlm_sfx = any(e.get("source") == "vlm" for e in sfx) or (out / "stems" / "effects.wav").is_file()
-    if not has_vlm_sfx:
+    has_authoritative_sfx = has_effects_stem or any(e.get("source") == "vlm" for e in sfx)
+    if not has_authoritative_sfx:
         known = {round(float(e.get("t", -9)), 2) for e in sfx}
         for e in pack.get("sfx_anchored", []):
             if all(abs(e["t"] - k) >= 0.12 for k in known):

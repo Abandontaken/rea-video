@@ -10,6 +10,8 @@ REA_VLM_VIDEO_PART = image_url | video_url  (how a clip is attached; unset: imag
                      itself when the endpoint refuses the first form, as DashScope does)
 REA_VLM_REASONING_EFFORT = low | medium | high  (passed through when set; thinking models answer these prompts
                      several times faster and cheaper on low)
+REA_VLM_INITIAL_TOKENS = the survey's starting max_tokens (default 2048, capped by REA_VLM_MAX_TOKENS; Gemini too);
+                     no other call reads it
 REA_VLM_MAX_TOKENS = how far max_tokens may be raised when an answer is cut off (default 16000; Gemini too):
                      thinking models spend part of the budget reasoning, so a reply can stop mid-JSON; it is asked
                      again with double the budget, up to this ceiling
@@ -101,6 +103,19 @@ def max_tokens_ceiling() -> int:
         raise ValueError(f"{var} must be a whole number of tokens, got {raw!r}") from None
     if value < 1000:
         raise ValueError(f"{var} must be at least 1000, got {raw!r}")
+    return value
+
+
+def initial_max_tokens() -> int:
+    """REA_VLM_INITIAL_TOKENS: the survey's starting max_tokens, before any cut-off doubling (both readers)."""
+    var = "REA_VLM_INITIAL_TOKENS"
+    raw = os.getenv(var, "2048")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{var} must be a whole number of tokens, got {raw!r}") from None
+    if value < 256:
+        raise ValueError(f"{var} must be at least 256, got {raw!r}")
     return value
 
 

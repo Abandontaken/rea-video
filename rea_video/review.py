@@ -302,7 +302,7 @@ def _clean(ans: dict) -> tuple[dict | None, str | None]:
 
 
 def apply_answers(breakdown: dict, answers: dict, by: str | None = None) -> dict:
-    """Store answers on the shots (rec["review"]) and return a change log. Call finalize() afterwards."""
+    """Store review answers and return which parts applied. Call finalize() afterwards."""
     applied, problems, changes, unanswered = [], [], [], []
     if not isinstance(answers, dict):  # the answers file is written by an agent: a wrong shape is reported, not raised
         problems.append("答案文件不是一个对象")
@@ -377,21 +377,26 @@ def apply_answers(breakdown: dict, answers: dict, by: str | None = None) -> dict
         if clean_pk["stickers"] or clean_pk["text"] or clean_pk["missed"]:
             breakdown["packaging"]["review"] = clean_pk
             pk_applied = {k: len(clean_pk[k]) for k in ("stickers", "text", "missed") if clean_pk[k]}
+    video_applied: list[str] = []
     st = answers.get("story") if isinstance(answers.get("story"), dict) else {}
     story = {"summary": str(st.get("summary") or "").strip()[:200], "hook": str(st.get("hook") or "").strip()[:200],
              "highlights": [str(x).strip()[:200] for x in (st.get("highlights") or []) if str(x).strip()][:5]}
     if any(story.values()):
         story["by"] = by
         breakdown["review_story"] = story
+        video_applied.append("story")
     whole = aspects.clean_answers(answers.get("aspects"), video=True)
     if whole:
         breakdown["review_aspects"] = whole
+        video_applied.append("aspects")
     from .entities import clean_cast
 
     cast = clean_cast(answers.get("cast"))
     if cast:
         cast["by"] = by
         breakdown["review_cast"] = cast
+        video_applied.append("cast")
     breakdown.setdefault("analysis", {})["review"] = {"by": by, "shots": len(applied), "of": len(breakdown["shots"]),
                                                        "time": time.strftime("%Y-%m-%d %H:%M"), "problems": problems}
-    return {"applied": applied, "problems": problems, "unanswered": unanswered, "before": dict(changes), "packaging": pk_applied}
+    return {"applied": applied, "problems": problems, "unanswered": unanswered, "before": dict(changes),
+            "packaging": pk_applied, "video": video_applied}
