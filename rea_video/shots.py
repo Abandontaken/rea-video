@@ -163,10 +163,11 @@ def _local_median(x: np.ndarray, radius: int) -> np.ndarray:
 
 
 def _tail_inside(shots: list[Shot], track: FrameTrack) -> list[Shot]:
-    """Use measured tail timing when available, but never end past the file."""
+    """The last shot covers a final frame held longer than the rest, but never ends past the file.
+    Some files carry packet durations far shorter than the frame spacing, so a measured end only extends the shot."""
     if shots:
         last = shots[-1]
-        if track.last_frame_end is not None and track.last_frame_end > last.start:
+        if track.last_frame_end is not None and track.last_frame_end > last.end:
             last.last_frame_end = track.last_frame_end
         if track.duration > 0.0 and last.end > track.duration:
             last.media_end = track.duration
