@@ -142,6 +142,25 @@ def cmd_survey(args) -> int:
     return 0
 
 
+def _moments_vocals(b: dict, out: Path) -> Path | None:
+    from .util import sha256_file
+
+    voc = out / "stems" / "vocals.wav"
+    if not voc.is_file():
+        return None
+    # The standalone stems command can replace this WAV without changing the
+    # breakdown. Match its source only while the sidecar describes this WAV.
+    try:
+        stamp = read_json(voc.with_suffix(".source.json"))
+        if isinstance(stamp, dict) and stamp.get("vocals_sha256") == sha256_file(voc):
+            video = Path(b["source"]["path"])
+            return voc if stamp.get("video_sha256") == sha256_file(video) else None
+    except (OSError, ValueError):
+        pass
+    stems = b.get("stems") or {}
+    return voc if stems.get("ok") and stems.get("vocals") == voc.name else None
+
+
 def cmd_moments(args) -> int:
     """Special moments, coarse to fine: the stretches from the words and an overview, then the key frames of each."""
     import shutil
@@ -166,9 +185,9 @@ def cmd_moments(args) -> int:
 
         track = build_track(b["source"]["path"], video_info(b["source"]["path"]))
     if "hints" not in m:
-        voc = out / "stems" / "vocals.wav"
+        voc = _moments_vocals(b, out)
         m.update(genre=mo.genre(b), status="pending",
-                 hints=mo.hints((b.get("speech") or {}).get("lines") or [], voc if voc.is_file() else None, track, b["source"]["duration"]))
+                 hints=mo.hints((b.get("speech") or {}).get("lines") or [], voc, track, b["source"]["duration"]))
     if "measured" not in m and track is not None:  # a breakdown from before the frame measurements
         fps = float(b["source"].get("fps") or track.fps or 30.0)
         skips = [(int(round(s["transition"]["start"] * fps)), int(round(s["transition"]["end"] * fps)))
@@ -258,7 +277,19 @@ def cmd_stems(args) -> int:
     from .stems import extract_stems
 
     out = Path(args.out) if args.out else Path("out") / Path(args.video).stem
-    print(json.dumps(extract_stems(args.video, out), ensure_ascii=False, indent=2))
+    from .util import sha256_file
+
+    got = extract_stems(args.video, out)
+    if got.get("ok") and got.get("vocals") and Path(args.video).is_file():
+        voc = Path(got["vocals"])
+        try:
+            write_json(voc.with_suffix(".source.json"), {
+                "video_sha256": sha256_file(Path(args.video)),
+                "vocals_sha256": sha256_file(voc),
+            })
+        except OSError as exc:
+            LOG.warning("Could not record the vocal stem source: %s", exc)
+    print(json.dumps(got, ensure_ascii=False, indent=2))
     return 0
 
 

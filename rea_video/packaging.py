@@ -1968,25 +1968,57 @@ def apply_review(pack: dict) -> None:
                                                 "where": str(m.get("where", "")), "confidence": "confirmed", "source": "agent"})
 
 
-def finalize_pack(breakdown: dict, out: Path, *, has_effects_stem: bool = False) -> dict | None:
+def _same_lane(a: dict, b: dict) -> bool:
+    """Two text cues shown one after the other in one place, with letters of one size and colour: a subtitle lane."""
+    ax, ay, aw, ah = a["bbox"]
+    bx, by, bw, bh = b["bbox"]
+    la = a.get("line_h") or ah / max(1, len(a.get("lines") or [1]))
+    lb = b.get("line_h") or bh / max(1, len(b.get("lines") or [1]))
+    fills = {(c.get("style") or {}).get("fill_name") for c in (a, b)}
+    return (abs((ay + ah) - (by + bh)) < 0.05 or abs((ay + ah / 2) - (by + bh / 2)) < 0.05) \
+        and abs((ax + aw / 2) - (bx + bw / 2)) < 0.12 and 0.75 < la / max(1e-6, lb) < 1.33 \
+        and (len(fills) == 1 or None in fills) \
+        and min(a["t1"], b["t1"]) - max(a["t0"], b["t0"]) < 0.5
+
+
+def mark_scene_words(cues: list[dict], shots: list[dict]) -> None:
+    """Set each cue's shot and whether its words belong to the picture (filmed or rendered in it) rather than
+    being laid over it in post."""
     from .classify import _same_words
 
-    """After shots are labelled and the audio plan exists: SFX alignment, exports, summary lines."""
-    pack = breakdown.get("packaging")
-    if not pack:
-        return None
-    out = Path(out)
-    labels = {r["id"]: r["base"]["label"] for r in breakdown["shots"]}
-    for c in pack.get("text_cues", []):
+    labels = {r["id"]: r["base"]["label"] for r in shots}
+    listed: list[dict] = []
+    unlisted: list[dict] = []
+    for c in cues:
         mid = (c["t0"] + c["t1"]) / 2
-        r = next((r for r in breakdown["shots"] if r["start"] <= mid < r["end"]), None)
+        r = next((r for r in shots if r["start"] <= mid < r["end"]), None)
         c["shot"] = r["index"] if r else None
         # on a rendered / recorded picture, words are the picture's content, not a separate overlay
         c["part_of_picture"] = bool(r and labels[r["id"]] in ("code_render", "screen_capture") and c["kind"] not in ("subtitle",))
         # an image reader listed this shot's post-production words: the rest is text filmed in the scene
         said = shot_overlay_text(r) if r else None
-        if isinstance(said, list) and not any(_same_words(c["text"], o) for o in said):  # [] = no post words in this shot
+        if isinstance(said, list):  # [] = no post words in this shot
+            (listed if any(_same_words(c["text"], o) for o in said) else unlisted).append(c)
+    for c in unlisted:
+        # the reader sees a few frames, not every line: words that take turns in the lane of a line it did list
+        # (same height on screen, same letter size and colour) are that line's followers, not the scene's; a piece
+        # of words already on screen at that moment (one line of a block read alone) is not a line of its own
+        piece = any(o is not c and o["t0"] <= c["t0"] and c["t1"] <= o["t1"] and len(o["text"]) > len(c["text"])
+                    and _same_words(c["text"], o["text"]) for o in cues)
+        follower = c["kind"] == "subtitle" and any(
+            o["shot"] == c["shot"] and o["kind"] == "subtitle" and _same_lane(c, o) for o in listed
+        )
+        if piece or not follower:
             c["part_of_picture"] = True
+
+
+def finalize_pack(breakdown: dict, out: Path, *, has_effects_stem: bool = False) -> dict | None:
+    """After shots are labelled and the audio plan exists: SFX alignment, exports, summary lines."""
+    pack = breakdown.get("packaging")
+    if not pack:
+        return None
+    out = Path(out)
+    mark_scene_words(pack.get("text_cues", []), breakdown["shots"])
     src = breakdown.get("source") or {}
     frame_h = src.get("width") if src.get("rotation") in (90, 270) else src.get("height")
     if src.get("path"):

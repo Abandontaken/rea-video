@@ -223,7 +223,9 @@ def iter_frames(
             # the first frame (half a frame past the seek point) at time zero, or the rate filter repeats it and every
             # frame after it lands one late
             vf.append("setpts=PTS-STARTPTS")
-        vf.append(f"fps={fps:g}")
+        # round=up: output frame i is the first source frame at or after i / fps (the default keeps one near the
+        # middle of each interval, so every sample is late and a title shown for the first few frames is never seen)
+        vf.append(f"fps={fps:g}:round=up")
     if crop:
         cx, cy, cw, ch = crop
         vf.append(f"crop=trunc(iw*{cw:.4f}/2)*2:trunc(ih*{ch:.4f}/2)*2:trunc(iw*{cx:.4f}):trunc(ih*{cy:.4f})")
