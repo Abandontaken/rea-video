@@ -100,7 +100,21 @@ def whole_reader(client, cache_dir: Path | None = None):
     return client
 
 
-def ask_whole(client, video: Path, duration: float, shot_records: list[dict], out: Path) -> tuple[dict, str]:
+def poster_note(meta: dict | None) -> str:
+    """The poster's own title and description (--meta), as a hint for naming what is on screen: a toy shaped like
+    food, a product's real name, the story a clip comes from. The picture and sound still decide what happens."""
+    if not isinstance(meta, dict):
+        return ""
+    said = [str(meta.get(k) or "").strip()[:300] for k in ("title", "desc")]
+    said = [x for x in dict.fromkeys(said) if x]
+    if not said:
+        return ""
+    return ("\n\n发布者给这条视频写的标题/描述（仅作参考，可能夸张或玩梗；画面和声音为准，"
+            "主要用来认出画面里的东西叫什么、是什么，比如商品名、出处）：" + " / ".join(said))
+
+
+def ask_whole(client, video: Path, duration: float, shot_records: list[dict], out: Path,
+              meta: dict | None = None) -> tuple[dict, str]:
     """The whole-video VLM pass: (raw answer, what it was given: "clip" / "clip_silent" (watched, not heard) / "frames" /
     "frames_fallback").
 
@@ -108,7 +122,7 @@ def ask_whole(client, video: Path, duration: float, shot_records: list[dict], ou
     sound. An image-only reader (REA_VLM_MEDIA=frames) gets each shot's frame sheet in order instead, and is told so:
     sent a clip, it refuses it or answers that it received no video. With the default "both", a clip that fails
     (refused in both attachment forms, too large, could not be cut) falls back to the sheets, as the per-shot calls do."""
-    prompt = WHOLE_PROMPT.format(shots=", ".join(f"{r['start']:.2f}" for r in shot_records))
+    prompt = WHOLE_PROMPT.format(shots=", ".join(f"{r['start']:.2f}" for r in shot_records)) + poster_note(meta)
     # a long video has more lines, effects and segments to list: a fixed budget cut
     # the answer off mid-JSON and the whole pass was paid for and lost
     budget = int(min(max_tokens_ceiling(), max(6000, 2000 + 100 * duration)))
@@ -549,7 +563,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                     # the whole video is read by a reader that hears it when one is named; the shot reader otherwise
                     for reader in dict.fromkeys([listener, client]):
                         try:
-                            got_whole["raw"], vlm_info["whole_media"] = ask_whole(reader, video, info.duration, shot_records, out)
+                            got_whole["raw"], vlm_info["whole_media"] = ask_whole(reader, video, info.duration, shot_records, out, platform_meta)
                             vlm_info["whole_model"] = reader.describe()
                             return
                         except Exception as exc:
