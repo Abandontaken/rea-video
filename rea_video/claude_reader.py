@@ -101,6 +101,12 @@ def _result_line(stdout: str) -> dict:
     return {}
 
 
+_READER_SYSTEM_PROMPT = (
+    "你是专业短视频视觉拆解分析员。仔细观察用户附上的图片或视频帧，"
+    "严格按用户要求只输出一个合法 JSON 对象，不要输出额外解释。"
+)
+
+
 class ClaudeClient:
     """ask_json(prompt, media) like VLMClient; media = [(path, mime)], images, and clips read as frames."""
 
@@ -112,6 +118,7 @@ class ClaudeClient:
         if not self.bin:
             raise ClaudeReaderError("claude not found: install Claude Code or set REA_CLAUDE_BIN")
         self.model = os.getenv("REA_CLAUDE_MODEL", "")
+        self.effort = os.getenv("REA_CLAUDE_EFFORT", "").strip()
         self.timeout = float(os.getenv("REA_CLAUDE_TIMEOUT", "") or 600)
         self.clip_frames = max(2, int(os.getenv("REA_CLAUDE_CLIP_FRAMES", "") or 8))
         self._slots = _slots()
@@ -155,10 +162,28 @@ class ClaudeClient:
                 content.append(_image_block(Path(p), mime))
             content.append({"type": "text", "text": prompt + "\n\n只输出一个 JSON 对象，不要任何别的文字。"})
             message = json.dumps({"type": "user", "message": {"role": "user", "content": content}}, ensure_ascii=False) + "\n"
-            command = [self.bin, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                       "--tools", "", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"]
+            command = [
+                self.bin,
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--tools",
+                "",
+                "--disable-slash-commands",
+                "--system-prompt",
+                _READER_SYSTEM_PROMPT,
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                "--no-session-persistence",
+            ]
             if self.model:
                 command += ["--model", self.model]
+            if self.effort:
+                command += ["--effort", self.effort]
             last = ""
             for attempt in range(2):
                 with self._slots:
@@ -183,9 +208,11 @@ class ClaudeClient:
                 out["_model"] = f"claude:{self.model or 'default'}"
                 out["_seconds"] = (envelope.get("duration_ms") or 0) / 1000 if isinstance(envelope, dict) else None
                 usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
-                out["_tokens"] = {"input": sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens",
-                                                                               "cache_read_input_tokens")),
-                                  "output": int(usage.get("output_tokens") or 0)}
+                fresh_in = int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
+                cached_in = int(usage.get("cache_read_input_tokens") or 0)
+                out_tok = int(usage.get("output_tokens") or 0)
+                out["_tokens"] = {"input": fresh_in + cached_in, "output": out_tok}
+                out["_usage"] = {"fresh_input": fresh_in, "cached_input": cached_in, "output": out_tok}
                 if cached:
                     cached.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
                 return out
