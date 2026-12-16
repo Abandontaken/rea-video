@@ -293,6 +293,14 @@ def cmd_stems(args) -> int:
     return 0
 
 
+def cmd_asr(args) -> int:
+    from .speech import transcribe
+
+    got = transcribe(args.audio, language=args.lang)
+    print(json.dumps(got, ensure_ascii=False))
+    return 0 if got.get("ok") else 2
+
+
 def cmd_probe(args) -> int:
     from .media import require_tools, video_info
     from .probe import provenance
@@ -1030,6 +1038,11 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("video")
     st.add_argument("-o", "--out")
     st.set_defaults(func=cmd_stems)
+
+    asr = sub.add_parser("asr", help="只做语音识别：逐句开始、结束、文字和听到的情绪（JSON）")
+    asr.add_argument("audio", help="音频或视频文件")
+    asr.add_argument("--lang", help="语言提示（zh、en、ja…；默认自动）")
+    asr.set_defaults(func=cmd_asr)
 
     p = sub.add_parser("probe", help="只看容器元数据/来源线索")
     p.add_argument("video")

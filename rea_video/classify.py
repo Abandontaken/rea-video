@@ -644,10 +644,14 @@ def _same_words(ocr: str, overlay: str) -> bool:
         return False
     if a in b or b in a:
         return True
-    m = SequenceMatcher(None, a, b, autojunk=False)
-    blocks = m.get_matching_blocks()
-    # a contiguous run of the same characters, not letters scattered across the line ("Aon" in "GAME CHANGER")
-    return max(blk.size for blk in blocks) >= max(2, len(a) // 2) and sum(blk.size for blk in blocks) / len(a) >= 0.6
+    # against a longer line, the stretch of it that reads most like these words: a long line holds most short
+    # words' letters somewhere along it (a sign's "BROADV" in "fall outfit rotation loading...")
+    for i in range(max(1, len(b) - len(a) + 1)):
+        blocks = SequenceMatcher(None, a, b[i:i + len(a)], autojunk=False).get_matching_blocks()
+        # a contiguous run of the same characters, not letters scattered across the line ("Aon" in "GAME CHANGER")
+        if max(blk.size for blk in blocks) >= max(2, len(a) // 2) and sum(blk.size for blk in blocks) / len(a) >= 0.6:
+            return True
+    return False
 
 
 def drop_scene_text(layers: list[dict], label: str, vlm_overlay: list | None) -> tuple[list[dict], list[str]]:
