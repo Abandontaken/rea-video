@@ -20,7 +20,7 @@ assert_eq() {
   fi
 }
 
-# Captured from `gh repo view Abandontaken/rea-video --json parent` (gh 2.103.0).
+# Captured from `gh repo view XinTakes/rea-video --json parent` (gh 2.103.0).
 # This object has owner.login and name, and no full_name.
 cli_json='{"parent":{"id":"R_kgDOVcA9Ag","name":"rea-video","owner":{"id":"MDQ6VXNlcjYwODE1NTEw","login":"JuneYaooo"}}}'
 if printf '%s' "$cli_json" | grep -q full_name; then
@@ -67,7 +67,7 @@ fi
 git -C "$probe" rev-parse --verify refs/remotes/upstream/main >/dev/null
 
 if command -v gh >/dev/null 2>&1; then
-  live=$(gh repo view Abandontaken/rea-video --json parent | "$parent_script")
+  live=$(gh repo view XinTakes/rea-video --json parent | "$parent_script")
   assert_eq "$live" "JuneYaooo/rea-video" 'live gh repo view parent'
 fi
 
