@@ -296,7 +296,7 @@ def cmd_stems(args) -> int:
 def cmd_asr(args) -> int:
     from .speech import transcribe
 
-    got = transcribe(args.audio, language=args.lang)
+    got = transcribe(args.audio, language=args.asr_language)
     print(json.dumps(got, ensure_ascii=False))
     return 0 if got.get("ok") else 2
 
@@ -991,6 +991,19 @@ def _cli_lang(argv: list[str] | None) -> str | None:
     from .memory import pref
 
     argv = sys.argv[1:] if argv is None else argv
+    # For the asr subcommand, --lang after its name is a recognizer hint.
+    # Skip values of root options before identifying the subcommand.
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token in ("--env-file", "--lang"):
+            i += 2
+        elif token.startswith("-"):
+            i += 1
+        else:
+            if token == "asr":
+                argv = argv[:i]
+            break
     for i, a in enumerate(argv):
         if a == "--lang" and i + 1 < len(argv):
             return argv[i + 1]
@@ -1041,7 +1054,7 @@ def main(argv: list[str] | None = None) -> int:
 
     asr = sub.add_parser("asr", help="只做语音识别：逐句开始、结束、文字和听到的情绪（JSON）")
     asr.add_argument("audio", help="音频或视频文件")
-    asr.add_argument("--lang", help="语言提示（zh、en、ja…；默认自动）")
+    asr.add_argument("--lang", dest="asr_language", choices=ASR_LANGS + ("zh", "en", "ja", "ko", "yue"), help="语言提示（zh、en、ja…；默认自动）")
     asr.set_defaults(func=cmd_asr)
 
     p = sub.add_parser("probe", help="只看容器元数据/来源线索")
