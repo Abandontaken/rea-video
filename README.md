@@ -66,6 +66,8 @@ Breakdowns are fully upgraded. Each one gives you two outputs:
 
 You can also hook up a video-capable model (Gemini or Doubao both work) by giving the agent its endpoint and key. That makes the live/AI/3D calls more accurate and adds a reverse-engineered prompt for every shot. It works fine without one; if your agent can see images, it checks the uncertain shots itself.
 
+Not sure which model to pick? [ReaVideo Bench](https://reavideobench.org) has GPT, Gemini and Claude break down the same 17 videos and scores them by video type and by skill. It's a first pilot: the reference answers were written by AI and haven't been reviewed by a human.
+
 > Reports are written in whichever language you ask in (Chinese or English). The example reports below are in English.
 
 ## Updates
@@ -275,17 +277,12 @@ No. rea-video is for learning a video's structure, pacing and techniques, then r
 
 ## Docs
 
-- [docs/en/workflow.md](docs/en/workflow.md): the full path in English, from install to remake plan
-- [docs/en/what-it-detects.md](docs/en/what-it-detects.md): everything it detects (10 visual types, camera, lighting, grade, audio)
-- [docs/en/replicate.md](docs/en/replicate.md): how to remake from the report
-- [docs/en/cases.md](docs/en/cases.md): details on each example
-- [docs/en/decompose.md](docs/en/decompose.md): detection rules
-- [docs/en/cli.md](docs/en/cli.md): CLI usage and capsule-cinema integration
-- [docs/en/videomd.md](docs/en/videomd.md): VIDEO.md, the standard breakdown package that agents and downstream tools read (open format: [videomd/videomd](https://github.com/videomd/videomd))
-- [rea_video/capabilities/](rea_video/capabilities/README.md): capability tables for video / image / audio models, used to pick models for the remake plan
-- [eval/RESULTS.md](eval/RESULTS.md): eval results
+- [Workflow](docs/en/workflow.md): from install to remake plan
+- [What it detects](docs/en/what-it-detects.md): visuals, camera, lighting, color and audio
+- [CLI](docs/en/cli.md): commands and options
+- [ReaVideo Bench](https://github.com/ReaVideoLab/rea-video-bench): compare AI models on breaking down videos, or test your own
 
-Run `rea-video prefs lang en` for English reports, CLI help and messages. The capability tables, eval results and agent skill are in Chinese.
+For English reports and CLI messages, run `rea-video prefs lang en`.
 
 ## Community
 

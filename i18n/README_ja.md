@@ -49,6 +49,8 @@ CLI のインストールから使い方の把握、実行まで、エージェ�
 
 動画を読めるモデル（Gemini でも Doubao でも OK）を足すなら、エンドポイントとキーをエージェントに渡してください。実写 / AI / 3D の判定が正確になり、全ショット分の逆算プロンプトも書いてくれます。モデルなしでも動きますし、エージェントが画像を見られるなら、判定があやしいショットはエージェントが自分で確認します。
 
+どのモデルを選ぶか迷ったら [ReaVideo Bench](https://reavideobench.org) を見てください。GPT、Gemini、Claude に同じ 17 本の動画を分解させ、動画の種類別と能力別に採点しています。まだ初回の試験評価で、正解データは AI が書いたもので、人によるチェックは受けていません。
+
 > レポートは質問したときの言語（中国語か英語）で出ます。下の事例レポートは日本語訳です。
 
 ## 分解できる動画
@@ -242,13 +244,10 @@ rea-video は出力フォルダごとに 1 つ書き出し（`out/ref/VIDEO.md`�
 
 ## ドキュメント
 
-- [docs/what-it-detects.md](../docs/what-it-detects.md)：検出できる項目の一覧（10 種類の映像タイプ、カメラ、照明、グレーディング、音声）
 - [docs/replicate.md](../docs/replicate.md)：レポートからのリメイク
-- [docs/cases.md](../docs/cases.md)：事例の詳細
-- [docs/decompose.md](../docs/decompose.md)：検出ルール
+- [docs/what-it-detects.md](../docs/what-it-detects.md)：検出できる項目の一覧（10 種類の映像タイプ、カメラ、照明、グレーディング、音声）
 - [docs/cli.md](../docs/cli.md)：CLI の使い方と capsule-cinema との連携
-- [rea_video/capabilities/](../rea_video/capabilities/README.md)：動画 / 画像 / 音声モデルの能力表。リメイクプランでモデルを選ぶときに使います
-- [eval/RESULTS.md](../eval/RESULTS.md)：評価結果
+- [rea-video-bench](https://github.com/ReaVideoLab/rea-video-bench)：AI モデルの動画分解力を測るベンチマーク。自分の動画やモデルでも試せます
 
 ドキュメントは今のところ中国語だけです。
 

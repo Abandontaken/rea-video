@@ -2,7 +2,7 @@
 
 ## How the picture was made
 
-Each shot gets one of the 11 labels below. "Tool can measure" means it can be decided offline without looking at the image. The rest need a vision model or an agent to look at the frames.
+Each shot gets one of the 11 labels below. "Tool can measure" means it can be decided offline without looking at the image. The rest need a vision model or an agent to look at the frames. The rules are in [decompose.md](decompose.md).
 
 | Label | Common examples | Tool can measure | Eval videos |
 |---|---|---|---|

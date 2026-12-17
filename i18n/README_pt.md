@@ -49,6 +49,8 @@ As análises foram totalmente renovadas. Cada uma gera dois resultados:
 
 Dá para adicionar um modelo que entenda vídeo — Gemini ou Doubao servem: é só passar o endpoint e a chave para o agente. Com ele, a separação entre real, IA e 3D fica mais precisa, e cada plano ganha um prompt reconstruído. Sem ele, tudo continua funcionando; se o seu agente enxerga imagens, ele mesmo revisa os planos em que ficou na dúvida.
 
+Não sabe qual modelo escolher? O [ReaVideo Bench](https://reavideobench.org) faz o GPT, o Gemini e o Claude decomporem os mesmos 17 vídeos e dá notas por tipo de vídeo e por habilidade. É um primeiro piloto: as respostas de referência foram escritas por IA e não passaram por revisão humana.
+
 > O relatório sai no idioma em que você pedir (chinês ou inglês). Os relatórios de exemplo abaixo estão em inglês.
 
 ## O que dá para analisar
@@ -242,13 +244,10 @@ Não. O rea-video serve para aprender a estrutura, o ritmo e as técnicas de um 
 
 ## Documentação
 
-- [docs/what-it-detects.md](../docs/what-it-detects.md): tudo o que ele detecta (10 tipos visuais, câmera, iluminação, cor, áudio)
 - [docs/replicate.md](../docs/replicate.md): como refazer a partir do relatório
-- [docs/cases.md](../docs/cases.md): detalhes de cada caso
-- [docs/decompose.md](../docs/decompose.md): regras de detecção
+- [docs/what-it-detects.md](../docs/what-it-detects.md): tudo o que ele detecta (10 tipos visuais, câmera, iluminação, cor, áudio)
 - [docs/cli.md](../docs/cli.md): como usar a CLI e a integração com o capsule-cinema
-- [rea_video/capabilities/](../rea_video/capabilities/README.md): tabelas de capacidades dos modelos de vídeo / imagem / áudio, usadas para escolher os modelos no plano de remake
-- [eval/RESULTS.md](../eval/RESULTS.md): resultados da avaliação
+- [rea-video-bench](https://github.com/ReaVideoLab/rea-video-bench): benchmark de quão bem os modelos de IA decompõem vídeos; dá para rodar com seus próprios vídeos e modelos
 
 Por enquanto, a documentação está só em chinês.
 

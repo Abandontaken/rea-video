@@ -49,6 +49,8 @@ agent 会自己装好命令行工具、看懂拆解流程，然后一路跑完�
 
 还可以配一个能看视频的模型（Gemini、豆包都行），把接口地址和密钥给 agent 就好。配上之后实拍、AI、3D 分得更准，每个镜头还会反推出提示词。不配也能用，agent 自己能看图的话，会补看没把握的镜头。
 
+不知道选哪个模型，可以看 [ReaVideo Bench](https://reavideobench.org/zh)：让 GPT、Gemini、Claude 拆同样的 17 条视频，按视频类型和拆解能力分别打分。目前是首轮试评，标答由 AI 写成，没有人工复核。
+
 ## 更新记录
 
 - **2026-11-19**：魔术视频自动找出每个魔术的揭秘时刻，逐帧图解加慢放；用户要高光时，也能抓出剧情反转、高潮、穿帮。
@@ -259,12 +261,10 @@ rea-video 每次拆解都会在输出目录里写一个（`out/ref/VIDEO.md`）�
 
 ## 文档
 
-- [docs/what-it-detects.md](../docs/what-it-detects.md)：能拆出什么（10 类画面、拍法、打光、调色、声音）
 - [docs/replicate.md](../docs/replicate.md)：拿到报告后怎么复刻
-- [docs/cases.md](../docs/cases.md)：案例详情
-- [docs/decompose.md](../docs/decompose.md)：判断规则
+- [docs/what-it-detects.md](../docs/what-it-detects.md)：能拆出什么（10 类画面、拍法、打光、调色、声音）
 - [docs/cli.md](../docs/cli.md)：命令行用法、和 capsule-cinema 的对接
-- [rea_video/capabilities/](../rea_video/capabilities/README.md)：各家视频 / 图像 / 音频模型的能力表，复刻方案按它选模型
+- [rea-video-bench](https://github.com/ReaVideoLab/rea-video-bench)：各家模型拆视频的评测，可以用自己的视频和模型跑
 
 ## 社区
 

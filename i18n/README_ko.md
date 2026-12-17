@@ -49,6 +49,8 @@ CLI 설치부터 워크플로 파악, 전체 실행까지 에이전트가 알아
 
 영상을 볼 수 있는 모델(Gemini, Doubao 둘 다 됩니다)을 붙이고 싶다면 에이전트에게 엔드포인트와 키만 알려 주세요. 실사/AI/3D 판정이 더 정확해지고, 샷마다 역설계한 프롬프트도 써 줍니다. 모델이 없어도 돌아가고, 에이전트가 이미지를 볼 수 있으면 애매한 샷은 에이전트가 직접 확인합니다.
 
+어떤 모델을 고를지 모르겠다면 [ReaVideo Bench](https://reavideobench.org)를 참고하세요. GPT, Gemini, Claude에게 같은 영상 17편을 분석하게 하고 영상 유형별, 능력별로 점수를 매겼습니다. 아직 첫 시범 평가라 기준 답안은 AI가 작성했고 사람이 검수하지 않았습니다.
+
 > 리포트는 질문한 언어(중국어 또는 영어)로 나옵니다. 아래 예시 리포트는 영어입니다.
 
 ## 분석할 수 있는 영상
@@ -242,13 +244,10 @@ rea-video는 출력 폴더마다 하나씩 만들고(`out/ref/VIDEO.md`), 에이
 
 ## 문서
 
-- [docs/what-it-detects.md](../docs/what-it-detects.md): 탐지하는 항목 전체(10가지 화면 유형, 카메라, 조명, 색보정, 오디오)
 - [docs/replicate.md](../docs/replicate.md): 리포트 보고 리메이크하기
-- [docs/cases.md](../docs/cases.md): 사례 자세히 보기
-- [docs/decompose.md](../docs/decompose.md): 판정 규칙
+- [docs/what-it-detects.md](../docs/what-it-detects.md): 탐지하는 항목 전체(10가지 화면 유형, 카메라, 조명, 색보정, 오디오)
 - [docs/cli.md](../docs/cli.md): CLI 사용법, capsule-cinema 연동
-- [rea_video/capabilities/](../rea_video/capabilities/README.md): 영상 / 이미지 / 오디오 모델 능력표. 리메이크 계획에서 모델 고를 때 씀
-- [eval/RESULTS.md](../eval/RESULTS.md): 평가 결과
+- [rea-video-bench](https://github.com/ReaVideoLab/rea-video-bench): AI 모델의 영상 분석 능력을 재는 벤치마크. 내 영상과 모델로도 돌려 볼 수 있습니다
 
 문서는 아직 중국어로만 있습니다.
 
