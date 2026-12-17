@@ -230,7 +230,7 @@ def patterns(corrections: list[dict] | None = None) -> list[dict]:
             latest[(c.get("video_key"), c["shot"])] = c
     groups: dict[tuple, list] = {}
     for c in latest.values():
-        if c["before"] != c["label"]:
+        if c.get("tool") and c["tool"] != c["label"]:
             groups.setdefault((c["tool"], c["label"]), []).append(c)
     out = []
     for (tool, right), cs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
